@@ -39,7 +39,16 @@
             </div>
             <div class="frame" id="currentFrame">
                 <img id="currentImage" alt="Image actuellement affichée sur le cadre" hidden>
+                <img id="pendingImage" alt="" aria-hidden="true" hidden>
                 <p class="frame-empty" id="currentEmpty">Chargement…</p>
+                <div class="job-overlay" id="jobOverlay" hidden>
+                    <div class="job-box" role="status" aria-live="polite">
+                        <span class="spinner" aria-hidden="true"></span>
+                        <strong>Mise à jour de l'écran…</strong>
+                        <div class="progress" aria-hidden="true"><div class="progress-bar" id="jobBar"></div></div>
+                        <span class="job-time" id="jobTime"></span>
+                    </div>
+                </div>
             </div>
             <p class="meta" id="currentMeta">&nbsp;</p>
         </section>

@@ -8,13 +8,18 @@ Routes:
     GET  /app/                     the installable web app
     GET  /app/manifest.webmanifest web app manifest
     GET  /app/sw.js                service worker (scope /app/)
-    GET  /api/v1/status            frame status as JSON
-    POST /api/v1/display           upload an image and show it now
+    GET  /api/v1/status            frame status as JSON (includes the display job)
+    POST /api/v1/display           upload an image; it is shown in the background
+
+A colour e-ink refresh can take well over a minute, so /api/v1/display
+answers 202 right away and the screen is updated by a background thread.
+The app follows progress through the "job" field of /api/v1/status.
 """
 
 import glob
 import logging
 import os
+import threading
 import time
 import uuid
 
@@ -30,7 +35,7 @@ logger = logging.getLogger(__name__)
 pwa_bp = Blueprint("pwa", __name__)
 
 # Bump when the app shell (html/js/css/icons) changes, so phones pick up the new version.
-PWA_VERSION = "1"
+PWA_VERSION = "2"
 
 UPLOAD_DIR = os.path.join("static", "images", "pwa")
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024   # the app resizes on the phone; this is only a safety net
@@ -107,6 +112,74 @@ def _show_now(plugin_id, settings):
         image, image_settings=plugin_config.get("image_settings", []))
 
 
+class DisplayJobs:
+    """Tracks the single in-flight display job (an e-ink panel shows one image at a time)."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._job = None
+        self._last_duration = None   # seconds taken by the last successful job, used as an estimate
+
+    def busy(self):
+        with self._lock:
+            return self._job is not None and self._job["state"] == "processing"
+
+    def start(self, app, plugin_id, settings):
+        """Start a background job; returns its public view, or None if one is already running."""
+        with self._lock:
+            if self._job is not None and self._job["state"] == "processing":
+                return None
+            job = {
+                "id": uuid.uuid4().hex[:12],
+                "state": "processing",
+                "started": time.monotonic(),
+                "finished": None,
+                "error": None,
+                "estimate": self._last_duration,
+            }
+            self._job = job
+
+        threading.Thread(target=self._run, args=(app, job, plugin_id, settings),
+                         name=f"pwa-display-{job['id']}", daemon=True).start()
+        return self.view()
+
+    def _run(self, app, job, plugin_id, settings):
+        with app.app_context():
+            try:
+                _show_now(plugin_id, settings)
+                error = None
+            except Exception as e:
+                logger.exception("PWA display failed")
+                error = f"Échec de l'affichage : {e}"
+
+        with self._lock:
+            job["finished"] = time.monotonic()
+            duration = job["finished"] - job["started"]
+            if error:
+                job["state"], job["error"] = "error", error
+            else:
+                job["state"] = "done"
+                self._last_duration = duration
+        logger.info(f"PWA display job {job['id']} {job['state']} in {duration:.1f}s")
+
+    def view(self):
+        with self._lock:
+            job = self._job
+            if job is None:
+                return None
+            end = job["finished"] or time.monotonic()
+            return {
+                "id": job["id"],
+                "state": job["state"],
+                "elapsed_seconds": round(end - job["started"], 1),
+                "estimate_seconds": round(job["estimate"]) if job["estimate"] else None,
+                "error": job["error"],
+            }
+
+
+display_jobs = DisplayJobs()
+
+
 def _status_payload():
     device_config = current_app.config["DEVICE_CONFIG"]
     width, height = _display_size(device_config)
@@ -127,6 +200,7 @@ def _status_payload():
         "cycle_interval_seconds": device_config.get_config("plugin_cycle_interval_seconds", default=None),
         "refresh": refresh,
         "current_image": image_url,
+        "job": display_jobs.view(),
         "pwa_version": PWA_VERSION,
     }
 
@@ -207,6 +281,9 @@ def display():
     if fit not in FIT_MODES or background not in BACKGROUNDS:
         return jsonify({"success": False, "error": "Options d'affichage invalides."}), 400
 
+    if display_jobs.busy():
+        return _busy_response()
+
     try:
         path = _save_upload(file, device_config)
     except Exception as e:
@@ -220,12 +297,16 @@ def display():
         "backgroundColor": BACKGROUNDS[background] or "#ffffff",
     }
 
-    try:
-        started = time.monotonic()
-        _show_now(UPLOAD_PLUGIN_ID, settings)
-        logger.info(f"PWA image displayed in {time.monotonic() - started:.1f}s: {os.path.basename(path)}")
-    except Exception as e:
-        logger.exception("PWA display failed")
-        return jsonify({"success": False, "error": f"Échec de l'affichage : {e}"}), 500
+    job = display_jobs.start(current_app._get_current_object(), UPLOAD_PLUGIN_ID, settings)
+    if job is None:   # another upload slipped in between the busy check and now
+        return _busy_response()
+    logger.info(f"PWA display job {job['id']} started: {os.path.basename(path)}")
+    return jsonify({"success": True, "job": job, "status": _status_payload()}), 202
 
-    return jsonify({"success": True, "status": _status_payload()})
+
+def _busy_response():
+    return jsonify({
+        "success": False,
+        "error": "Le cadre est déjà en train d'afficher une image. Réessaie quand c'est fini.",
+        "job": display_jobs.view(),
+    }), 409

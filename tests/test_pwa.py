@@ -1,13 +1,15 @@
 """Tests for the PWA blueprint (run with: PYTHONPATH=src pytest tests/test_pwa.py)."""
 import io
 import os
+import threading
+import time
 
 import pytest
 from flask import Flask
 from PIL import Image
 
 from blueprints.main import main_bp
-from blueprints.pwa import KEEP_UPLOADS, pwa_bp
+from blueprints.pwa import KEEP_UPLOADS, DisplayJobs, pwa_bp
 from model import RefreshInfo
 
 
@@ -32,14 +34,32 @@ class FakeRefreshTask:
 
     def __init__(self):
         self.actions = []
+        self.gate = threading.Event()   # cleared = the "screen refresh" blocks
+        self.gate.set()
+        self.fail = None
 
     def manual_update(self, action):
+        self.gate.wait(5)
+        if self.fail:
+            raise self.fail
         self.actions.append(action)
+
+
+def wait_job(client, timeout=5):
+    """Poll /api/v1/status until the display job leaves the processing state."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        job = client.get("/api/v1/status").get_json()["job"]
+        if job and job["state"] != "processing":
+            return job
+        time.sleep(0.02)
+    raise AssertionError("display job did not finish")
 
 
 @pytest.fixture
 def ctx(tmp_path, monkeypatch):
     monkeypatch.setenv("SRC_DIR", str(tmp_path))
+    monkeypatch.setattr("blueprints.pwa.display_jobs", DisplayJobs())   # fresh job state per test
     app = Flask(__name__, template_folder=os.path.join(os.path.dirname(__file__), "..", "src", "templates"))
     app.config["DEVICE_CONFIG"] = FakeConfig(tmp_path)
     app.config["REFRESH_TASK"] = FakeRefreshTask()
@@ -81,7 +101,9 @@ def test_display_saves_normalised_jpeg_and_triggers_refresh(ctx):
     response = client.post("/api/v1/display", data={
         "image": (jpeg_bytes(orientation=6), "image.jpg"), "fit": "contain", "background": "black",
     }, content_type="multipart/form-data")
-    assert response.status_code == 200, response.get_json()
+    assert response.status_code == 202, response.get_json()
+    assert response.get_json()["job"]["state"] in ("processing", "done")
+    assert wait_job(client)["state"] == "done"
 
     action = app.config["REFRESH_TASK"].actions[-1]
     assert action.plugin_id == "image_upload"
@@ -100,6 +122,7 @@ def test_same_filename_does_not_overwrite(ctx):
     for _ in range(2):
         client.post("/api/v1/display", data={"image": (jpeg_bytes((100, 100)), "image.jpg")},
                     content_type="multipart/form-data")
+        wait_job(client)
     paths = [a.plugin_settings["imageFiles[]"][0] for a in app.config["REFRESH_TASK"].actions]
     assert paths[0] != paths[1]
 
@@ -109,6 +132,7 @@ def test_old_uploads_are_pruned(ctx):
     for _ in range(KEEP_UPLOADS + 3):
         client.post("/api/v1/display", data={"image": (jpeg_bytes((50, 50)), "a.jpg")},
                     content_type="multipart/form-data")
+        wait_job(client)
     assert len(list((tmp_path / "static" / "images" / "pwa").glob("*.jpg"))) == KEEP_UPLOADS
 
 
@@ -142,3 +166,43 @@ def test_service_worker_gets_version(ctx, monkeypatch):
     response = client.get("/app/sw.js")
     assert response.mimetype == "application/javascript"
     assert b"__PWA_VERSION__" not in response.data
+
+
+def test_second_upload_is_refused_while_screen_refreshes(ctx):
+    app, client, tmp_path = ctx
+    task = app.config["REFRESH_TASK"]
+    task.gate.clear()
+    first = client.post("/api/v1/display", data={"image": (jpeg_bytes((80, 80)), "a.jpg")},
+                        content_type="multipart/form-data")
+    assert first.status_code == 202
+
+    # the status endpoint keeps answering while the refresh runs
+    job = client.get("/api/v1/status").get_json()["job"]
+    assert job["state"] == "processing" and job["estimate_seconds"] is None
+
+    second = client.post("/api/v1/display", data={"image": (jpeg_bytes((80, 80)), "b.jpg")},
+                         content_type="multipart/form-data")
+    assert second.status_code == 409
+    assert second.get_json()["job"]["id"] == first.get_json()["job"]["id"]
+    assert len(list((tmp_path / "static" / "images" / "pwa").glob("*.jpg"))) == 1   # nothing saved
+
+    task.gate.set()
+    assert wait_job(client)["state"] == "done"
+
+    # the next job gets the previous duration as its estimate
+    task.gate.clear()
+    client.post("/api/v1/display", data={"image": (jpeg_bytes((80, 80)), "c.jpg")},
+                content_type="multipart/form-data")
+    assert client.get("/api/v1/status").get_json()["job"]["estimate_seconds"] is not None
+    task.gate.set()
+    wait_job(client)
+
+
+def test_display_error_is_reported_in_job(ctx):
+    app, client, _ = ctx
+    app.config["REFRESH_TASK"].fail = RuntimeError("SPI timeout")
+    response = client.post("/api/v1/display", data={"image": (jpeg_bytes((80, 80)), "a.jpg")},
+                           content_type="multipart/form-data")
+    assert response.status_code == 202
+    job = wait_job(client)
+    assert job["state"] == "error" and "SPI timeout" in job["error"]

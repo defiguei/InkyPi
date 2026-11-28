@@ -127,8 +127,63 @@ main {
 }
 .frame > img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 #currentImage { object-fit: contain; }
+#pendingImage { object-fit: var(--fit, cover); }
 
 .frame-empty { margin: 0; color: #8a8a8a; font-size: .9rem; }
+
+/* Display in progress: the incoming photo under a veil, with progress. */
+.job-overlay {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    background: rgba(20, 26, 28, .45);
+    backdrop-filter: saturate(.6);
+    -webkit-backdrop-filter: saturate(.6);
+}
+.job-box {
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    min-width: 62%;
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: rgba(255, 253, 248, .94);
+    color: #1f2a2e;
+    font-size: .9rem;
+    text-align: center;
+}
+.spinner {
+    width: 20px;
+    height: 20px;
+    border: 2.5px solid rgba(47, 93, 98, .25);
+    border-top-color: #2f5d62;
+    border-radius: 50%;
+    animation: spin .9s linear infinite;
+}
+.progress {
+    width: 100%;
+    height: 6px;
+    border-radius: 3px;
+    background: rgba(47, 93, 98, .18);
+    overflow: hidden;
+}
+.progress-bar {
+    width: 0;
+    height: 100%;
+    background: #2f5d62;
+    transition: width 1s linear;
+}
+.progress.indeterminate .progress-bar {
+    width: 35%;
+    animation: slide 1.6s ease-in-out infinite;
+}
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+.job-time { color: #5b6366; font-variant-numeric: tabular-nums; font-size: .825rem; }
+
+@media (prefers-reduced-motion: reduce) {
+    .spinner, .progress.indeterminate .progress-bar { animation: none; }
+}
 
 .preview { background: var(--pad, #fff); }
 .preview-img { object-fit: var(--fit, cover); }
