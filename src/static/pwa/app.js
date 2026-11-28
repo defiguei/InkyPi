@@ -10,23 +10,31 @@
     const $ = (id) => document.getElementById(id);
     const els = {
         dot: $("statusDot"), name: $("frameName"), reload: $("reloadBtn"),
-        currentFrame: $("currentFrame"), currentImage: $("currentImage"), pendingImage: $("pendingImage"),
+        currentImage: $("currentImage"), pendingImage: $("pendingImage"),
         currentEmpty: $("currentEmpty"), currentMeta: $("currentMeta"),
-        jobOverlay: $("jobOverlay"), jobBar: $("jobBar"), jobTime: $("jobTime"),
+        jobOverlay: $("jobOverlay"), jobBar: $("jobBar"), jobTime: $("jobTime"), jobLabel: $("jobLabel"),
+        pinRow: $("pinRow"), pinText: $("pinText"), unpin: $("unpinBtn"), nextChange: $("nextChange"),
         fileInput: $("fileInput"), picker: $("picker"), editor: $("editor"),
         previewFrame: $("previewFrame"), previewImg: $("previewImg"), previewBg: $("previewBg"),
         bgGroup: $("bgGroup"), change: $("changeBtn"), send: $("sendBtn"), toast: $("toast"),
+        photoGrid: $("photoGrid"), photosEmpty: $("photosEmpty"), photosCount: $("photosCount"),
+        sheet: $("photoSheet"), sheetFrame: $("sheetFrame"), sheetImg: $("sheetImg"), sheetBg: $("sheetBg"), sheetMeta: $("sheetMeta"),
+        sheetShow: $("sheetShow"), sheetDelete: $("sheetDelete"),
+        playlistList: $("playlistList"), playlistFooter: $("playlistFooter"),
     };
 
     const state = {
         width: 800, height: 480,   // replaced by /api/v1/status
         file: null,                // original File
         previewUrl: null,
-        pendingUrl: null,          // object URL shown on the frame while it refreshes
-        sending: false,            // upload in flight
+        pendingUrl: null,          // image shown on the frame while it refreshes
+        pendingIsLocal: false,     // pendingUrl is an object URL we must revoke
+        sending: false,            // a request that starts a display is in flight
         job: null,                 // last job seen from the server
         jobSyncedAt: 0,            // performance.now() when `job` was received
         watchJobId: null,          // job started (or found running) by this app: notify when it ends
+        tab: "cadre",
+        sheetPhoto: null,
     };
 
     // ---- helpers ------------------------------------------------------------
@@ -51,6 +59,20 @@
         }
         return "à l'instant";
     }
+
+    const hourFmt = new Intl.DateTimeFormat("fr", { hour: "2-digit", minute: "2-digit" });
+    const dayFmt = new Intl.DateTimeFormat("fr", { weekday: "long" });
+    const dateFmt = new Intl.DateTimeFormat("fr", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+    // "14:30", "demain 07:00", "samedi 07:00"
+    function when(iso) {
+        const date = new Date(iso);
+        const days = Math.round((startOfDay(date) - startOfDay(new Date())) / 86400000);
+        if (days === 0) return hourFmt.format(date);
+        if (days === 1) return `demain ${hourFmt.format(date)}`;
+        return `${dayFmt.format(date)} ${hourFmt.format(date)}`;
+    }
+    function startOfDay(date) { const d = new Date(date); d.setHours(0, 0, 0, 0); return d; }
 
     function clock(seconds) {
         const s = Math.max(0, Math.round(seconds));
@@ -82,6 +104,42 @@
         } finally {
             clearTimeout(timer);
         }
+    }
+
+    async function api(url, options = {}, timeoutMs) {
+        const response = await fetchWithTimeout(url, options, timeoutMs);
+        const data = await response.json().catch(() => ({}));
+        return { response, data };
+    }
+
+    function el(tag, props = {}, children = []) {
+        const node = Object.assign(document.createElement(tag), props);
+        for (const child of [].concat(children)) if (child) node.append(child);
+        return node;
+    }
+
+    function selectedValue(name) {
+        return document.querySelector(`input[name="${name}"]:checked`).value;
+    }
+
+    // ---- tabs ---------------------------------------------------------------
+
+    const TABS = ["cadre", "photos", "playlists"];
+    function showTab(tab) {
+        if (!TABS.includes(tab)) tab = "cadre";
+        state.tab = tab;
+        document.querySelectorAll("[data-panel]").forEach((panel) => { panel.hidden = panel.dataset.panel !== tab; });
+        document.querySelectorAll(".tab").forEach((link) => {
+            if (link.dataset.tab === tab) link.setAttribute("aria-current", "page");
+            else link.removeAttribute("aria-current");
+        });
+        if (tab === "photos") loadPhotos();
+        if (tab === "playlists") loadPlaylists();
+        window.scrollTo(0, 0);
+    }
+    function goTo(tab) {
+        if (location.hash !== `#${tab}`) location.hash = tab;   // keeps the back button useful
+        else showTab(tab);
     }
 
     // ---- status -------------------------------------------------------------
@@ -121,6 +179,18 @@
             els.currentEmpty.hidden = false;
             els.currentEmpty.textContent = "Aucune image";
         }
+
+        const pin = status.pin;
+        els.pinRow.hidden = !pin;
+        if (pin) els.pinText.textContent = pin.until ? `Gardée jusqu'à ${when(pin.until)}` : "Gardée affichée";
+
+        els.nextChange.hidden = !status.next_change;
+        if (status.next_change) {
+            const next = new Date(status.next_change);
+            els.nextChange.textContent = next > Date.now()
+                ? `Prochain changement de la playlist vers ${when(status.next_change)}`
+                : "La playlist reprend à son prochain passage";
+        }
         renderJob(status.job);
     }
 
@@ -136,18 +206,24 @@
 
         if (jobRunning()) {
             if (!state.watchJobId) state.watchJobId = job.id;   // e.g. app reopened mid-refresh
+            if (!state.pendingUrl && job.preview_url) showPending(job.preview_url, "cover", false);
+            els.jobLabel.textContent = job.label && job.label !== "Photo" ? job.label : "";
             els.jobOverlay.hidden = false;
             tickJob();
         } else {
             els.jobOverlay.hidden = true;
             if (job && job.id === state.watchJobId) {
                 state.watchJobId = null;
-                if (job.state === "done") toast("Photo affichée sur le cadre ✓");
-                else if (job.state === "error") toast(job.error || "Échec de l'affichage.", true);
+                if (job.state === "done") {
+                    toast(job.label && job.label !== "Photo" ? `${job.label} affiché sur le cadre ✓` : "Photo affichée sur le cadre ✓");
+                    if (state.tab === "playlists") loadPlaylists();   // thumbnails were regenerated
+                } else if (job.state === "error") {
+                    toast(job.error || "Échec de l'affichage.", true);
+                }
             }
             clearPending();
         }
-        updateSendButton();
+        updateButtons();
     }
 
     // Progress between two polls is extrapolated locally, once per second.
@@ -169,9 +245,10 @@
         }
     }
 
-    function showPending(url, fit) {
+    function showPending(url, fit, isLocal) {
         if (!url) return;
         state.pendingUrl = url;
+        state.pendingIsLocal = isLocal;
         els.pendingImage.src = url;
         els.pendingImage.style.setProperty("--fit", fit);
         els.pendingImage.hidden = false;
@@ -181,15 +258,19 @@
         if (!state.pendingUrl) return;
         els.pendingImage.hidden = true;
         els.pendingImage.removeAttribute("src");
-        if (state.pendingUrl !== state.previewUrl) URL.revokeObjectURL(state.pendingUrl);
+        if (state.pendingIsLocal && state.pendingUrl !== state.previewUrl) URL.revokeObjectURL(state.pendingUrl);
         state.pendingUrl = null;
+        state.pendingIsLocal = false;
     }
 
-    function updateSendButton() {
+    function updateButtons() {
         const busy = state.sending || jobRunning();
         els.send.disabled = busy;
         els.change.disabled = state.sending;
         if (!state.sending) els.send.textContent = jobRunning() ? "Cadre occupé…" : "Afficher sur le cadre";
+        els.sheetShow.disabled = busy;
+        els.sheetShow.textContent = jobRunning() ? "Cadre occupé…" : "Afficher sur le cadre";
+        document.querySelectorAll("[data-display]").forEach((button) => { button.disabled = busy; });
     }
 
     let pollTimer;
@@ -199,11 +280,56 @@
         pollTimer = setTimeout(loadStatus, jobRunning() ? JOB_POLL_MS : POLL_MS);
     }
 
-    // ---- picking & preview --------------------------------------------------
+    // Common handling for every request that starts a display job (202 / 409 / error).
+    async function startDisplay(url, options, { pendingUrl, pendingFit = "cover", pendingIsLocal = false } = {}) {
+        if (state.sending || jobRunning()) return false;
+        if (!navigator.onLine) { toast("Pas de connexion réseau.", true); return false; }
+        state.sending = true;
+        updateButtons();
+        try {
+            const { response, data } = await api(url, options, UPLOAD_TIMEOUT_MS);
+            if (response.status === 409) {
+                toast(data.error || "Le cadre est occupé.", true);
+                if (data.job) renderJob(data.job);
+                return false;
+            }
+            if (!response.ok || !data.success) throw new Error(data.error || `Erreur ${response.status}`);
 
-    function selectedValue(name) {
-        return document.querySelector(`input[name="${name}"]:checked`).value;
+            els.dot.className = "status-dot ok";
+            state.watchJobId = data.job.id;
+            clearPending();
+            if (pendingUrl) showPending(pendingUrl, pendingFit, pendingIsLocal);
+            if (data.status) renderStatus(data.status); else renderJob(data.job);
+            goTo("cadre");
+            return true;
+        } catch (e) {
+            const message = e.name === "AbortError"
+                ? "L'envoi a pris trop de temps. Vérifie la connexion et réessaie."
+                : e.message || "Envoi impossible.";
+            toast(message, true);
+            return false;
+        } finally {
+            state.sending = false;
+            updateButtons();
+            scheduleNextPoll();
+        }
     }
+
+    async function releasePin() {
+        els.unpin.disabled = true;
+        try {
+            const { response, data } = await api("/api/v1/pin", { method: "DELETE" });
+            if (!response.ok) throw new Error(data.error || `Erreur ${response.status}`);
+            renderStatus(data.status);
+            toast("La playlist reprendra à son prochain passage.");
+        } catch (e) {
+            toast(e.message || "Impossible de libérer le cadre.", true);
+        } finally {
+            els.unpin.disabled = false;
+        }
+    }
+
+    // ---- new photo ----------------------------------------------------------
 
     function updatePreviewStyle() {
         const fit = selectedValue("fit");
@@ -263,61 +389,195 @@
         return { blob: file, name: file.name || "photo", decoded: false };
     }
 
-    // ---- sending ------------------------------------------------------------
-
-    async function send() {
+    async function sendPhoto() {
         if (!state.file || state.sending || jobRunning()) return;
-        if (!navigator.onLine) { toast("Pas de connexion réseau.", true); return; }
-
-        state.sending = true;
         els.send.textContent = "Préparation…";
-        updateSendButton();
+        const fit = selectedValue("fit");
+        const { blob, name, decoded } = await prepareUpload(state.file);
+        const form = new FormData();
+        form.append("image", blob, name);
+        form.append("fit", fit);
+        form.append("background", selectedValue("background"));
+        form.append("pin", selectedValue("pin"));
+        els.send.textContent = "Envoi…";
 
-        try {
-            const fit = selectedValue("fit");
-            const { blob, name, decoded } = await prepareUpload(state.file);
-            const form = new FormData();
-            form.append("image", blob, name);
-            form.append("fit", fit);
-            form.append("background", selectedValue("background"));
-
-            els.send.textContent = "Envoi…";
-            const response = await fetchWithTimeout("/api/v1/display", { method: "POST", body: form }, UPLOAD_TIMEOUT_MS);
-            const data = await response.json().catch(() => ({}));
-
-            if (response.status === 409) {
-                toast(data.error || "Le cadre est occupé.", true);
-                if (data.job) renderJob(data.job);
-                return;
-            }
-            if (!response.ok || !data.success) throw new Error(data.error || `Erreur ${response.status}`);
-
-            els.dot.className = "status-dot ok";
-            state.watchJobId = data.job.id;
-            if (decoded) showPending(state.previewUrl, fit);
-            if (data.status) renderStatus(data.status); else renderJob(data.job);
+        const started = await startDisplay("/api/v1/display", { method: "POST", body: form }, {
+            pendingUrl: decoded ? state.previewUrl : null, pendingFit: fit, pendingIsLocal: true,
+        });
+        if (started) {
             resetPicker();
-        } catch (e) {
-            const message = e.name === "AbortError"
-                ? "L'envoi a pris trop de temps. Vérifie la connexion et réessaie."
-                : e.message || "Envoi impossible.";
-            toast(message, true);
-        } finally {
-            state.sending = false;
-            updateSendButton();
-            scheduleNextPoll();
+            photosStale = true;
         }
+    }
+
+    // ---- photo history ------------------------------------------------------
+
+    let photosStale = true;
+    async function loadPhotos(force = false) {
+        if (!force && !photosStale && els.photoGrid.childElementCount) return;
+        try {
+            const { response, data } = await api("/api/v1/photos");
+            if (!response.ok) throw new Error();
+            photosStale = false;
+            renderPhotos(data.photos || []);
+        } catch (e) {
+            if (!els.photoGrid.childElementCount) els.photosEmpty.textContent = "Impossible de charger les photos.";
+            els.photosEmpty.hidden = !!els.photoGrid.childElementCount;
+        }
+    }
+
+    function renderPhotos(photos) {
+        els.photoGrid.replaceChildren(...photos.map((photo) => el("button", {
+            type: "button",
+            title: `Envoyée ${timeAgo(photo.created)}`,
+            onclick: () => openSheet(photo),
+        }, el("img", { src: photo.thumb_url, alt: `Photo envoyée ${timeAgo(photo.created)}`, loading: "lazy" }))));
+        els.photosEmpty.textContent = "Aucune photo envoyée pour l'instant.";
+        els.photosEmpty.hidden = photos.length > 0;
+        els.photosCount.textContent = photos.length ? `${photos.length} / 20` : "";
+    }
+
+    function openSheet(photo) {
+        state.sheetPhoto = photo;
+        els.sheetImg.src = photo.thumb_url;
+        els.sheetBg.src = photo.thumb_url;
+        els.sheetBg.hidden = !(photo.fit === "contain" && photo.background === "blur");
+        els.sheetFrame.style.setProperty("--fit", photo.fit);
+        els.sheetFrame.style.setProperty("--pad", photo.background === "black" ? "#000" : "#fff");
+        const fitText = photo.fit === "contain" ? "photo entière" : "remplir";
+        els.sheetMeta.textContent = `Envoyée le ${dateFmt.format(new Date(photo.created))} · ${fitText}`;
+        document.querySelector('input[name="sheetPin"][value="none"]').checked = true;
+        updateButtons();
+        if (typeof els.sheet.showModal === "function") els.sheet.showModal();
+        else els.sheet.setAttribute("open", "");
+    }
+
+    function closeSheet() {
+        if (typeof els.sheet.close === "function") els.sheet.close();
+        else els.sheet.removeAttribute("open");
+    }
+
+    async function showSheetPhoto() {
+        const photo = state.sheetPhoto;
+        if (!photo) return;
+        const started = await startDisplay(`/api/v1/photos/${photo.id}/display`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ pin: selectedValue("sheetPin") }),
+        }, { pendingUrl: photo.thumb_url, pendingFit: photo.fit });
+        if (started) closeSheet();
+    }
+
+    async function deleteSheetPhoto() {
+        const photo = state.sheetPhoto;
+        if (!photo || !confirm("Supprimer cette photo de l'historique ?")) return;
+        try {
+            const { response, data } = await api(`/api/v1/photos/${photo.id}`, { method: "DELETE" });
+            if (!response.ok) throw new Error(data.error || `Erreur ${response.status}`);
+            closeSheet();
+            toast("Photo supprimée.");
+            loadPhotos(true);
+        } catch (e) {
+            toast(e.message || "Suppression impossible.", true);
+        }
+    }
+
+    // ---- playlists ----------------------------------------------------------
+
+    async function loadPlaylists() {
+        try {
+            const { response, data } = await api("/api/v1/playlists");
+            if (!response.ok) throw new Error();
+            renderPlaylists(data);
+        } catch (e) {
+            if (!els.playlistList.childElementCount) {
+                els.playlistList.replaceChildren(el("section", { className: "card" },
+                    el("p", { className: "empty", textContent: "Impossible de charger les playlists." })));
+            }
+        }
+    }
+
+    function renderPlaylists(data) {
+        const playlists = data.playlists || [];
+        const hasContent = playlists.some((p) => p.plugins.length);
+
+        const cards = playlists
+            .filter((p) => p.plugins.length || p.active)
+            .sort((a, b) => b.active - a.active)
+            .map((playlist) => {
+                const head = el("div", { className: "playlist-head" }, [
+                    el("h2", { textContent: playlist.name }),
+                    playlist.active ? el("span", { className: "badge", textContent: "Active" })
+                        : el("small", { textContent: `${playlist.start_time}–${playlist.end_time}` }),
+                ]);
+                const items = el("ul", { className: "items" }, playlist.plugins.map((item) => {
+                    const thumb = el("img", {
+                        className: "item-thumb" + (item.image_url ? "" : " icon"),
+                        src: item.image_url || item.icon_url, alt: "", loading: "lazy",
+                    });
+                    thumb.onerror = () => { thumb.onerror = null; thumb.className = "item-thumb icon"; thumb.src = item.icon_url; };
+                    const button = el("button", {
+                        type: "button", className: "btn small secondary", textContent: "Afficher",
+                        onclick: () => startDisplay("/api/v1/playlists/display", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ playlist: playlist.name, plugin_id: item.plugin_id, instance: item.name }),
+                        }),
+                    });
+                    button.dataset.display = "";
+                    button.setAttribute("aria-label", `Afficher ${item.name}`);
+                    return el("li", { className: "item" }, [
+                        thumb,
+                        el("div", { className: "item-text" }, [
+                            el("strong", { textContent: item.name }),
+                            el("span", { textContent: item.latest_refresh ? `${item.plugin_name} · ${timeAgo(item.latest_refresh)}` : item.plugin_name }),
+                        ]),
+                        button,
+                    ]);
+                }));
+                const children = [head];
+                if (playlist.plugins.length) children.push(items);
+                else children.push(el("p", { className: "empty", textContent: "Cette playlist est vide." }));
+                if (playlist.active && playlist.plugins.length > 1) {
+                    const next = el("button", {
+                        type: "button", className: "btn secondary", textContent: "Passer au suivant",
+                        onclick: () => startDisplay("/api/v1/playlists/next", { method: "POST" }),
+                    });
+                    next.dataset.display = "";
+                    children.push(next);
+                }
+                return el("section", { className: "card" }, children);
+            });
+
+        if (!hasContent) {
+            cards.push(el("section", { className: "card" }, [
+                el("p", { className: "empty", textContent: "Ajoute des plugins (météo, calendrier, horloge…) à une playlist depuis l'interface complète, ils apparaîtront ici." }),
+                el("a", { className: "btn secondary center", href: data.manage_url || "/playlist", textContent: "Gérer les playlists" }),
+            ]));
+        }
+        els.playlistList.replaceChildren(...cards);
+
+        const minutes = Math.round((data.cycle_interval_seconds || 3600) / 60);
+        els.playlistFooter.textContent = hasContent
+            ? `La playlist active change d'élément toutes les ${minutes >= 60 && minutes % 60 === 0 ? `${minutes / 60} h` : `${minutes} min`}.`
+            : "";
+        updateButtons();
     }
 
     // ---- wiring -------------------------------------------------------------
 
     els.fileInput.addEventListener("change", onFileChosen);
     els.change.addEventListener("click", () => els.fileInput.click());
-    els.send.addEventListener("click", send);
+    els.send.addEventListener("click", sendPhoto);
     els.reload.addEventListener("click", loadStatus);
+    els.unpin.addEventListener("click", releasePin);
+    els.sheetShow.addEventListener("click", showSheetPhoto);
+    els.sheetDelete.addEventListener("click", deleteSheetPhoto);
+    els.sheet.addEventListener("click", (event) => { if (event.target === els.sheet) closeSheet(); });   // tap on backdrop
     document.querySelectorAll('input[name="fit"], input[name="background"]')
         .forEach((input) => input.addEventListener("change", updatePreviewStyle));
 
+    window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
     document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "visible") loadStatus();
         else clearTimeout(pollTimer);
@@ -327,6 +587,7 @@
     setInterval(tickJob, 1000);
 
     setRatio(state.width, state.height);
+    showTab(location.hash.slice(1));
     loadStatus();
 
     // Service workers need a secure context (HTTPS, or localhost).

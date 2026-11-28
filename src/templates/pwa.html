@@ -30,64 +30,138 @@
     </header>
 
     <main>
-        <section class="card" aria-labelledby="nowTitle">
-            <div class="card-head">
-                <h2 id="nowTitle">Sur le cadre</h2>
-                <button class="icon-btn" id="reloadBtn" type="button" aria-label="Actualiser">
-                    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>
-                </button>
-            </div>
-            <div class="frame" id="currentFrame">
-                <img id="currentImage" alt="Image actuellement affichée sur le cadre" hidden>
-                <img id="pendingImage" alt="" aria-hidden="true" hidden>
-                <p class="frame-empty" id="currentEmpty">Chargement…</p>
-                <div class="job-overlay" id="jobOverlay" hidden>
-                    <div class="job-box" role="status" aria-live="polite">
-                        <span class="spinner" aria-hidden="true"></span>
-                        <strong>Mise à jour de l'écran…</strong>
-                        <div class="progress" aria-hidden="true"><div class="progress-bar" id="jobBar"></div></div>
-                        <span class="job-time" id="jobTime"></span>
+        <!-- ===== Cadre ===== -->
+        <div class="panel" id="panel-cadre" data-panel="cadre">
+            <section class="card" aria-labelledby="nowTitle">
+                <div class="card-head">
+                    <h2 id="nowTitle">Sur le cadre</h2>
+                    <button class="icon-btn" id="reloadBtn" type="button" aria-label="Actualiser">
+                        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>
+                    </button>
+                </div>
+                <div class="frame" id="currentFrame">
+                    <img id="currentImage" alt="Image actuellement affichée sur le cadre" hidden>
+                    <img id="pendingImage" alt="" aria-hidden="true" hidden>
+                    <p class="frame-empty" id="currentEmpty">Chargement…</p>
+                    <div class="job-overlay" id="jobOverlay" hidden>
+                        <div class="job-box" role="status" aria-live="polite">
+                            <span class="spinner" aria-hidden="true"></span>
+                            <strong>Mise à jour de l'écran…</strong>
+                            <span class="job-label" id="jobLabel"></span>
+                            <div class="progress" aria-hidden="true"><div class="progress-bar" id="jobBar"></div></div>
+                            <span class="job-time" id="jobTime"></span>
+                        </div>
                     </div>
                 </div>
-            </div>
-            <p class="meta" id="currentMeta">&nbsp;</p>
-        </section>
-
-        <section class="card" aria-labelledby="sendTitle">
-            <h2 id="sendTitle">Nouvelle photo</h2>
-
-            <label class="picker" id="picker" for="fileInput">
-                <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 7h3l2-3h6l2 3h3v12H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/></svg>
-                <span>Prendre ou choisir une photo</span>
-            </label>
-            <input type="file" id="fileInput" accept="image/*" hidden>
-
-            <div id="editor" hidden>
-                <div class="frame preview" id="previewFrame">
-                    <img class="preview-bg" id="previewBg" alt="" aria-hidden="true">
-                    <img class="preview-img" id="previewImg" alt="Aperçu de la photo sur le cadre">
+                <p class="meta" id="currentMeta">&nbsp;</p>
+                <div class="pin-row" id="pinRow" hidden>
+                    <span class="pin-badge" id="pinText">Gardée affichée</span>
+                    <button type="button" class="btn small secondary" id="unpinBtn">Libérer</button>
                 </div>
+                <p class="meta" id="nextChange" hidden></p>
+            </section>
 
-                <fieldset class="segmented" id="fitGroup">
-                    <legend>Cadrage</legend>
-                    <label><input type="radio" name="fit" value="cover" checked><span>Remplir</span></label>
-                    <label><input type="radio" name="fit" value="contain"><span>Photo entière</span></label>
-                </fieldset>
+            <section class="card" aria-labelledby="sendTitle">
+                <h2 id="sendTitle">Nouvelle photo</h2>
 
-                <fieldset class="segmented" id="bgGroup" hidden>
-                    <legend>Bords</legend>
-                    <label><input type="radio" name="background" value="blur" checked><span>Flou</span></label>
-                    <label><input type="radio" name="background" value="white"><span>Blanc</span></label>
-                    <label><input type="radio" name="background" value="black"><span>Noir</span></label>
-                </fieldset>
+                <label class="picker" id="picker" for="fileInput">
+                    <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 7h3l2-3h6l2 3h3v12H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/></svg>
+                    <span>Prendre ou choisir une photo</span>
+                </label>
+                <input type="file" id="fileInput" accept="image/*" hidden>
 
-                <div class="actions">
-                    <button type="button" class="btn secondary" id="changeBtn">Changer</button>
-                    <button type="button" class="btn primary" id="sendBtn">Afficher sur le cadre</button>
+                <div id="editor" hidden>
+                    <div class="frame preview" id="previewFrame">
+                        <img class="preview-bg" id="previewBg" alt="" aria-hidden="true">
+                        <img class="preview-img" id="previewImg" alt="Aperçu de la photo sur le cadre">
+                    </div>
+
+                    <fieldset class="segmented">
+                        <legend>Cadrage</legend>
+                        <label><input type="radio" name="fit" value="cover" checked><span>Remplir</span></label>
+                        <label><input type="radio" name="fit" value="contain"><span>Photo entière</span></label>
+                    </fieldset>
+
+                    <fieldset class="segmented" id="bgGroup" hidden>
+                        <legend>Bords</legend>
+                        <label><input type="radio" name="background" value="blur" checked><span>Flou</span></label>
+                        <label><input type="radio" name="background" value="white"><span>Blanc</span></label>
+                        <label><input type="radio" name="background" value="black"><span>Noir</span></label>
+                    </fieldset>
+
+                    <fieldset class="segmented">
+                        <legend>Garder</legend>
+                        <label><input type="radio" name="pin" value="none" checked><span>Non</span></label>
+                        <label><input type="radio" name="pin" value="1h"><span>1 h</span></label>
+                        <label><input type="radio" name="pin" value="tomorrow"><span>Demain</span></label>
+                        <label><input type="radio" name="pin" value="forever"><span>Toujours</span></label>
+                    </fieldset>
+
+                    <div class="actions">
+                        <button type="button" class="btn secondary" id="changeBtn">Changer</button>
+                        <button type="button" class="btn primary" id="sendBtn">Afficher sur le cadre</button>
+                    </div>
                 </div>
-            </div>
-        </section>
+            </section>
+        </div>
+
+        <!-- ===== Photos ===== -->
+        <div class="panel" id="panel-photos" data-panel="photos" hidden>
+            <section class="card" aria-labelledby="photosTitle">
+                <div class="card-head">
+                    <h2 id="photosTitle">Mes photos</h2>
+                    <span class="meta" id="photosCount"></span>
+                </div>
+                <div class="photo-grid" id="photoGrid"></div>
+                <p class="empty" id="photosEmpty" hidden>Aucune photo envoyée pour l'instant.</p>
+            </section>
+        </div>
+
+        <!-- ===== Playlists ===== -->
+        <div class="panel" id="panel-playlists" data-panel="playlists" hidden>
+            <div id="playlistList" class="stack"></div>
+            <p class="meta center" id="playlistFooter"></p>
+        </div>
     </main>
+
+    <nav class="tabbar" aria-label="Sections">
+        <a href="#cadre" class="tab" data-tab="cadre">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M3 5h18v13H3zM8 21h8"/></svg>
+            <span>Cadre</span>
+        </a>
+        <a href="#photos" class="tab" data-tab="photos">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>
+            <span>Photos</span>
+        </a>
+        <a href="#playlists" class="tab" data-tab="playlists">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M4 6h16M4 12h10M4 18h7M17 15v6l4-3z"/></svg>
+            <span>Playlists</span>
+        </a>
+    </nav>
+
+    <!-- Photo actions -->
+    <dialog class="sheet" id="photoSheet" aria-labelledby="sheetTitle">
+        <form method="dialog" class="sheet-body">
+            <h2 id="sheetTitle">Photo</h2>
+            <div class="frame sheet-preview" id="sheetFrame">
+                <img class="preview-bg" id="sheetBg" alt="" aria-hidden="true">
+                <img id="sheetImg" alt="Photo sélectionnée">
+            </div>
+            <p class="meta" id="sheetMeta"></p>
+            <fieldset class="segmented">
+                <legend>Garder</legend>
+                <label><input type="radio" name="sheetPin" value="none" checked><span>Non</span></label>
+                <label><input type="radio" name="sheetPin" value="1h"><span>1 h</span></label>
+                <label><input type="radio" name="sheetPin" value="tomorrow"><span>Demain</span></label>
+                <label><input type="radio" name="sheetPin" value="forever"><span>Toujours</span></label>
+            </fieldset>
+            <div class="actions">
+                <button type="button" class="btn danger" id="sheetDelete">Supprimer</button>
+                <button type="button" class="btn primary" id="sheetShow">Afficher sur le cadre</button>
+            </div>
+            <button type="submit" class="btn ghost" value="close">Fermer</button>
+        </form>
+    </dialog>
 
     <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 </body>
