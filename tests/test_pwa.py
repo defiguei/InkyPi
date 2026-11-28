@@ -401,3 +401,34 @@ def test_service_worker_gets_version(ctx, monkeypatch):
     response = client.get("/app/sw.js")
     assert response.mimetype == "application/javascript"
     assert b"__PWA_VERSION__" not in response.data
+
+
+# --- deployed version / auto-update ------------------------------------------
+
+def test_deploy_info_reads_git_and_autoupdate_state(ctx):
+    _, client, tmp_path = ctx
+    # SRC_DIR is tmp_path: fake a checkout one level up, as on the Pi
+    src = tmp_path
+    git_dir = src.parent / ".git"
+    (git_dir / "refs" / "heads").mkdir(parents=True, exist_ok=True)
+    (git_dir / "HEAD").write_text("ref: refs/heads/main\n")
+    (git_dir / "refs" / "heads" / "main").write_text("613b9d8aaaabbbbccccddddeeeeffff000011112\n")
+    try:
+        deploy = client.get("/api/v1/status").get_json()["deploy"]
+        assert deploy == {"commit": "613b9d8", "autoupdate": None}
+
+        (src / "config").mkdir(exist_ok=True)
+        (src / "config" / "autoupdate.json").write_text(json.dumps({
+            "result": "rolled_back", "message": "La version abc1234 ne démarrait pas.", "commit": "613b9d8",
+            "bad_commit": "abc1234", "time": "2026-11-28T21:30:00+01:00"}))
+        deploy = client.get("/api/v1/status").get_json()["deploy"]
+        assert deploy["autoupdate"]["result"] == "rolled_back"
+        assert "bad_commit" not in deploy["autoupdate"]
+
+        # packed refs (after `git gc`)
+        (git_dir / "refs" / "heads" / "main").unlink()
+        (git_dir / "packed-refs").write_text("# pack-refs\n9999999aaaabbbbccccddddeeeeffff00001111 refs/heads/main\n")
+        assert client.get("/api/v1/status").get_json()["deploy"]["commit"] == "9999999"
+    finally:
+        import shutil
+        shutil.rmtree(git_dir)

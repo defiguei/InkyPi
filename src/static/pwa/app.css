@@ -409,3 +409,5 @@ main { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
 .item-text span { color: var(--muted); font-size: .825rem; }
 a.btn { display: block; text-align: center; text-decoration: none; }
 .toast { bottom: calc(80px + env(safe-area-inset-bottom)); }   /* above the tab bar */
+.version { font-size: .75rem; opacity: .85; }
+.version.warn { color: var(--ko); opacity: 1; font-weight: 600; }

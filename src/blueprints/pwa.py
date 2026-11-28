@@ -24,6 +24,7 @@ answer 202 right away and the screen is updated by a background thread.
 The app follows progress through the "job" field of /api/v1/status.
 """
 
+import json
 import logging
 import os
 import re
@@ -46,7 +47,7 @@ logger = logging.getLogger(__name__)
 pwa_bp = Blueprint("pwa", __name__)
 
 # Bump when the app shell (html/js/css/icons) changes, so phones pick up the new version.
-PWA_VERSION = "3"
+PWA_VERSION = "4"
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024   # the app resizes on the phone; this is only a safety net
 UPLOAD_PLUGIN_ID = "image_upload"     # upstream plugin reused to render photos
@@ -282,6 +283,41 @@ def _pin_choice(value):
 
 # --- status ------------------------------------------------------------------
 
+def _git_commit():
+    """Short hash of the deployed commit, read from .git without running git (the app runs as root)."""
+    # realpath: on the Pi, src is reached through the /usr/local/inkypi/src symlink
+    git_dir = os.path.join(os.path.dirname(os.path.realpath(resolve_path(""))), ".git")
+    try:
+        with open(os.path.join(git_dir, "HEAD"), encoding="utf-8") as f:
+            head = f.read().strip()
+        if not head.startswith("ref: "):
+            return head[:7]
+        ref = head[5:]
+        ref_path = os.path.join(git_dir, *ref.split("/"))
+        if os.path.exists(ref_path):
+            with open(ref_path, encoding="utf-8") as f:
+                return f.read().strip()[:7]
+        with open(os.path.join(git_dir, "packed-refs"), encoding="utf-8") as f:
+            for line in f:
+                if line.rstrip().endswith(" " + ref):
+                    return line[:7]
+    except OSError:
+        pass
+    return None
+
+
+def _deploy_info():
+    """Deployed version and the last auto-update outcome (written by install/autoupdate)."""
+    info = {"commit": _git_commit(), "autoupdate": None}
+    try:
+        with open(resolve_path(os.path.join("config", "autoupdate.json")), encoding="utf-8") as f:
+            data = json.load(f)
+        info["autoupdate"] = {key: data.get(key) for key in ("result", "message", "time")}
+    except (OSError, ValueError):
+        pass
+    return info
+
+
 def _next_change(device_config, pin):
     """When the playlist should next replace the image (approximate), or None."""
     if pin is not None:
@@ -320,6 +356,7 @@ def _status_payload():
         "job": display_jobs.view(),
         "pin": {"until": pin.get("until")} if pin else None,
         "next_change": _next_change(device_config, pin),
+        "deploy": _deploy_info(),
         "pwa_version": PWA_VERSION,
     }
 

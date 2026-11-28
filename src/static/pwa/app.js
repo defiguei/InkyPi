@@ -21,6 +21,7 @@
         sheet: $("photoSheet"), sheetFrame: $("sheetFrame"), sheetImg: $("sheetImg"), sheetBg: $("sheetBg"), sheetMeta: $("sheetMeta"),
         sheetShow: $("sheetShow"), sheetDelete: $("sheetDelete"),
         playlistList: $("playlistList"), playlistFooter: $("playlistFooter"),
+        versionLine: $("versionLine"),
     };
 
     const state = {
@@ -191,7 +192,24 @@
                 ? `Prochain changement de la playlist vers ${when(status.next_change)}`
                 : "La playlist reprend à son prochain passage";
         }
+        renderDeploy(status.deploy);
         renderJob(status.job);
+    }
+
+    // "Version 613b9d8 · mise à jour auto il y a 5 minutes", or the auto-update problem.
+    function renderDeploy(deploy) {
+        const line = els.versionLine;
+        line.classList.remove("warn");
+        if (!deploy || !deploy.commit) { line.textContent = ""; return; }
+        const update = deploy.autoupdate;
+        if (update && ["rolled_back", "failed", "blocked"].includes(update.result)) {
+            line.textContent = `⚠ ${update.message} (${timeAgo(update.time)})`;
+            line.classList.add("warn");
+            return;
+        }
+        line.textContent = update && update.result === "ok"
+            ? `Version ${deploy.commit} · mise à jour auto ${timeAgo(update.time)}`
+            : `Version ${deploy.commit}`;
     }
 
     // ---- display job (the e-ink refresh runs in the background on the Pi) ---

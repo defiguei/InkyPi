@@ -1,0 +1,12 @@
+[Unit]
+Description=InkyPi auto-update from GitHub
+Documentation=file:///usr/local/bin/inkypi-autoupdate
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/inkypi-autoupdate
+Nice=10
+# update.sh (apt + pip) can be slow on a Pi when dependencies change
+TimeoutStartSec=45min
