@@ -233,7 +233,9 @@
             if (job && job.id === state.watchJobId) {
                 state.watchJobId = null;
                 if (job.state === "done") {
-                    toast(job.label && job.label !== "Photo" ? `${job.label} affiché sur le cadre ✓` : "Photo affichée sur le cadre ✓");
+                    // playlist labels are "Plugin · Instance": the instance name is what the user chose
+                    const name = job.label && job.label !== "Photo" ? job.label.split(" · ").pop() : null;
+                    toast(name ? `« ${name} » affiché sur le cadre ✓` : "Photo affichée sur le cadre ✓");
                     if (state.tab === "playlists") loadPlaylists();   // thumbnails were regenerated
                 } else if (job.state === "error") {
                     toast(job.error || "Échec de l'affichage.", true);

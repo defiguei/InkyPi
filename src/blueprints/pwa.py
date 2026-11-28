@@ -47,7 +47,7 @@ logger = logging.getLogger(__name__)
 pwa_bp = Blueprint("pwa", __name__)
 
 # Bump when the app shell (html/js/css/icons) changes, so phones pick up the new version.
-PWA_VERSION = "4"
+PWA_VERSION = "5"
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024   # the app resizes on the phone; this is only a safety net
 UPLOAD_PLUGIN_ID = "image_upload"     # upstream plugin reused to render photos

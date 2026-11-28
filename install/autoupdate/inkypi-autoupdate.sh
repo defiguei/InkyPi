@@ -32,7 +32,13 @@ HEALTH_URL=${HEALTH_URL:-http://127.0.0.1/}
 HEALTH_WAIT=${HEALTH_WAIT:-180}
 STATUS_URL=${STATUS_URL:-http://127.0.0.1/api/v1/status}
 STATE_FILE="$REPO_DIR/src/config/autoupdate.json"
-LOCK_FILE=${LOCK_FILE:-/run/lock/inkypi-autoupdate.lock}
+# root and non-root (--dry-run) runs use separate locks: in sticky dirs like /run/lock or /tmp,
+# Debian's fs.protected_regular stops even root from opening a file another user created.
+if [ "$(id -u)" = 0 ]; then
+    LOCK_FILE=${LOCK_FILE:-/run/inkypi-autoupdate.lock}
+else
+    LOCK_FILE=${LOCK_FILE:-/tmp/inkypi-autoupdate-$(id -un).lock}
+fi
 
 DRY_RUN=0
 FORCE=0
@@ -116,8 +122,10 @@ restart() {
 
 # ---------------------------------------------------------------------------
 
-[ -w "$(dirname "$LOCK_FILE")" ] || LOCK_FILE=/tmp/inkypi-autoupdate.lock
-exec 9>"$LOCK_FILE"
+if ! { exec 9>"$LOCK_FILE"; } 2>/dev/null; then
+    log "cannot open lock file $LOCK_FILE"
+    exit 1
+fi
 if ! flock -n 9; then
     log "another update is running, skipping"
     exit 0
