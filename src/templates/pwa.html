@@ -171,6 +171,23 @@
                 </div>
             </section>
 
+            <section class="card" aria-labelledby="accessTitle">
+                <div class="card-head">
+                    <h2 id="accessTitle">Accès au cadre</h2>
+                    <span class="pill" id="remotePill" hidden></span>
+                </div>
+                <ul class="facts" id="accessFacts"><li><span>Chargement…</span></li></ul>
+                <p class="hint" id="accessHint" hidden></p>
+                <div class="actions wrap" id="accessActions" hidden>
+                    <a class="btn primary" id="remoteLink" target="_blank" rel="noopener" hidden></a>
+                    <button type="button" class="btn primary" id="connectBtn" hidden>Connecter Tailscale</button>
+                </div>
+                <div class="actions">
+                    <button type="button" class="btn secondary" id="welcomeBtn" data-display>Écran d'accueil sur le cadre</button>
+                    <button type="button" class="btn secondary" id="testBtn" data-display>Mire de test</button>
+                </div>
+            </section>
+
             <section class="card" aria-labelledby="refreshTitle">
                 <h2 id="refreshTitle">Rafraîchissement</h2>
                 <label class="switch">

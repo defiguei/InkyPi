@@ -91,12 +91,13 @@ if __name__ == '__main__':
     # start the background refresh task
     refresh_task.start()
 
-    # display default inkypi image on startup
+    # display the welcome screen (QR codes for the app and Tailscale) on first boot (InkyPi fork)
     if device_config.get_config("startup") is True:
-        logger.info("Startup flag is set, displaying startup image")
-        img = generate_startup_image(device_config.get_resolution())
-        display_manager.display_image(img)
+        logger.info("Startup flag is set, displaying the welcome screen")
         device_config.update_value("startup", False, write=True)
+        from blueprints.pwa import _git_commit
+        from utils import welcome
+        welcome.show_in_background(device_config, display_manager, refresh_task.condition, _git_commit())
 
     try:
         # Run the Flask app

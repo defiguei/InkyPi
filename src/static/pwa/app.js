@@ -738,6 +738,7 @@
 
     function showSettingsTab() {
         if (!settings.loaded) loadSettings(); else refreshPreview();   // the image may have changed
+        loadAccess();
         loadSystem();
     }
 
@@ -756,6 +757,98 @@
     $("saveSettings").addEventListener("click", () => saveSettings(false));
     $("applySettings").addEventListener("click", () => saveSettings(true));
     $("clearToggle").addEventListener("change", saveClearToggle);
+
+    // ---- access: home address, Tailscale, frame screens ---------------------
+
+    const REMOTE_STATES = {
+        running: ["Connecté", "ok"], needs_login: ["À connecter", "warn"],
+        stopped: ["Arrêté", "warn"], error: ["Erreur", "ko"], absent: ["Non installé", ""], off: ["Désactivé", ""],
+    };
+
+    function renderAccess(data) {
+        const { local, remote } = data;
+        const facts = [];
+        if (local.wifi) facts.push(["Wi-Fi", local.wifi]);
+        facts.push(["À la maison", local.url]);
+        if (local.ip_url) facts.push(["ou", local.ip_url]);
+        if (remote.state === "running" && remote.url) facts.push(["Partout", remote.url]);
+        $("accessFacts").replaceChildren(...facts.map(([label, value]) => el("li", {}, [
+            el("span", { textContent: label }), el("span", { className: "mono", textContent: value }),
+        ])));
+
+        const [pillText, pillClass] = REMOTE_STATES[remote.state] || ["", ""];
+        $("remotePill").hidden = !pillText;
+        $("remotePill").textContent = pillText ? `Tailscale · ${pillText}` : "";
+        $("remotePill").className = `pill ${pillClass}`;
+
+        const link = $("remoteLink"), connect = $("connectBtn"), hint = $("accessHint");
+        link.hidden = connect.hidden = true;
+        hint.hidden = false;
+        if (remote.state === "running" && remote.https && remote.url) {
+            if (data.https) {
+                hint.textContent = "Tu utilises l'adresse HTTPS : l'app est installable (Partager → « Sur l'écran d'accueil » sur iPhone, menu ⋮ → « Installer l'application » sur Android).";
+            } else {
+                hint.textContent = "Pour installer l'app sur ton téléphone et y accéder hors de chez toi, ouvre l'adresse HTTPS (Tailscale doit être actif sur le téléphone).";
+                link.textContent = "Ouvrir l'adresse HTTPS";
+                link.href = remote.url;
+                link.hidden = false;
+            }
+        } else if (remote.state === "running") {
+            hint.textContent = "Tailscale est connecté mais le HTTPS n'est pas encore activé sur ton réseau Tailscale.";
+            if (remote.enable_url) {
+                link.textContent = "Activer le HTTPS";
+                link.href = remote.enable_url;
+                link.hidden = false;
+            }
+        } else if (remote.state === "needs_login" || remote.state === "stopped") {
+            hint.textContent = "Relie le cadre à ton compte Tailscale (gratuit) pour y accéder de partout, en HTTPS.";
+            if (remote.auth_url) {
+                link.textContent = "Ouvrir la page de connexion Tailscale";
+                link.href = remote.auth_url;
+                link.hidden = false;
+            } else {
+                connect.hidden = false;
+            }
+        } else if (remote.state === "absent") {
+            hint.textContent = "Accès à distance non installé : relance l'installation et réponds « oui » à l'accès à distance.";
+        } else {
+            hint.hidden = true;
+        }
+        $("accessActions").hidden = link.hidden && connect.hidden;
+    }
+
+    async function loadAccess() {
+        try {
+            const { response, data } = await api("/api/v1/access", {}, 30000);
+            if (!response.ok) throw new Error();
+            renderAccess(data);
+        } catch (e) {
+            $("accessFacts").replaceChildren(el("li", {}, el("span", { textContent: "Informations réseau indisponibles" })));
+        }
+    }
+
+    async function connectTailscale() {
+        const button = $("connectBtn");
+        button.disabled = true;
+        button.textContent = "Connexion…";
+        try {
+            const { response, data } = await api("/api/v1/access/connect", { method: "POST" }, 45000);
+            if (data.remote) renderAccess(data);
+            if (!response.ok || !data.success) throw new Error(data.error);
+            const url = data.remote.auth_url || data.remote.enable_url;
+            if (url) window.open(url, "_blank", "noopener");
+            else if (data.remote.state === "running") toast("Le cadre est connecté à Tailscale ✓");
+        } catch (e) {
+            toast(e.message || "Connexion impossible.", true);
+        } finally {
+            button.disabled = false;
+            button.textContent = "Connecter Tailscale";
+        }
+    }
+
+    $("connectBtn").addEventListener("click", connectTailscale);
+    $("welcomeBtn").addEventListener("click", () => startDisplay("/api/v1/screen/welcome", { method: "POST" }));
+    $("testBtn").addEventListener("click", () => startDisplay("/api/v1/screen/test", { method: "POST" }));
 
     // ---- wiring -------------------------------------------------------------
 

@@ -458,3 +458,12 @@ a.btn { display: block; text-align: center; text-decoration: none; }
 .facts { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .facts li { display: flex; justify-content: space-between; gap: 12px; font-size: .9rem; }
 .facts li span:first-child { color: var(--muted); }
+
+/* access card */
+#panel-reglages .actions .btn { flex: 1; }
+.facts .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .8rem; text-align: right; word-break: break-all; }
+.hint { margin: 0; font-size: .875rem; color: var(--muted); }
+.pill { padding: 2px 9px; border-radius: 999px; font-size: .75rem; font-weight: 700; color: var(--muted); background: color-mix(in srgb, var(--muted) 14%, transparent); }
+.pill.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.pill.warn { color: #b8741c; background: color-mix(in srgb, #d08a2e 18%, transparent); }
+.pill.ko { color: var(--ko); background: color-mix(in srgb, var(--ko) 16%, transparent); }
