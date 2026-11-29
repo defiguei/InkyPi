@@ -4,6 +4,7 @@ import logging
 
 from utils.image_utils import resize_image, change_orientation, apply_image_enhancement
 from display.mock_display import MockDisplay
+from display.eink_palette import DEFAULT_STRENGTH, panel_for, reduce_colors
 
 logger = logging.getLogger(__name__)
 
@@ -74,11 +75,30 @@ class DisplayManager:
         logger.info(f"Saving image to {self.device_config.current_image_file}")
         image.save(self.device_config.current_image_file)
 
+        image = self._prepare(image, image_settings, self.device_config.get_config("image_settings"))
+
+        # Pass to the concrete instance to render to the device.
+        self.display.display_image(image, image_settings)
+
+    def _prepare(self, image, image_settings, enhancement):
         # Resize and adjust orientation
         image = change_orientation(image, self.device_config.get_config("orientation"))
         image = resize_image(image, self.device_config.get_resolution(), image_settings)
         if self.device_config.get_config("inverted_image"): image = image.rotate(180)
-        image = apply_image_enhancement(image, self.device_config.get_config("image_settings"))
+        return apply_image_enhancement(image, enhancement)
 
-        # Pass to the concrete instance to render to the device.
-        self.display.display_image(image, image_settings)
+    def preview_image(self, image, enhancement, color_strength=None, panel_type=None):
+        """Simulate what the panel will show (InkyPi fork), in the frame's own orientation.
+
+        `panel_type` overrides the configured display type (e.g. to preview on a dev machine).
+        """
+        image = self._prepare(image, [], enhancement)
+        panel = panel_for(panel_type or self.device_config.get_config("display_type"))
+        if panel:
+            if color_strength is None:
+                color_strength = self.device_config.get_config("eink_color_strength", default=DEFAULT_STRENGTH)
+            image = reduce_colors(image, panel, color_strength, preview=True)
+        # undo the rotation applied for the hardware so the preview reads the right way up
+        if self.device_config.get_config("inverted_image"): image = image.rotate(180)
+        if self.device_config.get_config("orientation") == "vertical": image = image.rotate(-90, expand=True)
+        return image

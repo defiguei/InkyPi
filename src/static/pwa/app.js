@@ -125,7 +125,7 @@
 
     // ---- tabs ---------------------------------------------------------------
 
-    const TABS = ["cadre", "photos", "playlists"];
+    const TABS = ["cadre", "photos", "playlists", "reglages"];
     function showTab(tab) {
         if (!TABS.includes(tab)) tab = "cadre";
         state.tab = tab;
@@ -136,6 +136,7 @@
         });
         if (tab === "photos") loadPhotos();
         if (tab === "playlists") loadPlaylists();
+        if (tab === "reglages") showSettingsTab();
         window.scrollTo(0, 0);
     }
     function goTo(tab) {
@@ -291,6 +292,7 @@
         els.sheetShow.disabled = busy;
         els.sheetShow.textContent = jobRunning() ? "Cadre occupé…" : "Afficher sur le cadre";
         document.querySelectorAll("[data-display]").forEach((button) => { button.disabled = busy; });
+        document.getElementById("applySettings").disabled = busy;
     }
 
     let pollTimer;
@@ -583,6 +585,177 @@
             : "";
         updateButtons();
     }
+
+    // ---- settings: image rendering, refresh, SD card ------------------------
+
+    const SETTING_DEFAULTS = { color_strength: 0.8, contrast: 1, saturation: 1, brightness: 1, sharpness: 1 };
+    const IMAGE_KEYS = ["contrast", "saturation", "brightness", "sharpness"];
+    const settings = { loaded: false, values: { ...SETTING_DEFAULTS }, previewUrl: null, previewSeq: 0 };
+
+    function sliderInputs() {
+        return [...document.querySelectorAll("#sliders .slider")].map((label) => ({
+            key: label.dataset.key, input: label.querySelector("input"), output: label.querySelector("output"),
+        }));
+    }
+
+    function renderSliders() {
+        for (const { key, input, output } of sliderInputs()) {
+            input.value = settings.values[key];
+            output.textContent = key === "color_strength"
+                ? `${Math.round(settings.values[key] * 100)} %`
+                : Number(settings.values[key]).toFixed(2);
+        }
+    }
+
+    function settingsBody(extra = {}) {
+        const image = {};
+        for (const key of IMAGE_KEYS) image[key] = Number(settings.values[key]);
+        return JSON.stringify({ image, color_strength: Number(settings.values.color_strength), ...extra });
+    }
+
+    async function loadSettings() {
+        try {
+            const { response, data } = await api("/api/v1/settings");
+            if (!response.ok) throw new Error();
+            settings.values = { ...data.image, color_strength: data.color_strength };
+            settings.loaded = true;
+            $("clearToggle").checked = data.clear_before_display;
+            $("panelLabel").textContent = data.panel.label || data.panel.display_type || "";
+            $("swatches").replaceChildren(...data.panel.colors.map((color) => {
+                const dot = document.createElement("i");
+                dot.style.background = color.hex;
+                return el("span", { className: "swatch" }, [dot, color.name]);
+            }));
+            // without a known panel there is no colour simulation: hide the slider that drives it
+            document.querySelector('.slider[data-key="color_strength"]').hidden = !data.panel.colors.length;
+            renderSliders();
+            refreshPreview();
+        } catch (e) {
+            toast("Impossible de charger les réglages.", true);
+        }
+    }
+
+    let previewTimer;
+    function schedulePreview() {
+        clearTimeout(previewTimer);
+        previewTimer = setTimeout(refreshPreview, 350);
+    }
+
+    async function refreshPreview() {
+        const seq = ++settings.previewSeq;
+        $("simBadge").hidden = false;
+        try {
+            const response = await fetchWithTimeout("/api/v1/settings/preview", {
+                method: "POST", headers: { "Content-Type": "application/json" }, body: settingsBody(),
+            }, 30000);
+            if (seq !== settings.previewSeq) return;   // a newer preview is on its way
+            if (response.status === 404) {
+                $("simImage").hidden = true;
+                $("simEmpty").hidden = false;
+                $("simEmpty").textContent = "Aucune image affichée pour l'instant";
+                return;
+            }
+            if (!response.ok) throw new Error();
+            const url = URL.createObjectURL(await response.blob());
+            if (seq !== settings.previewSeq) { URL.revokeObjectURL(url); return; }
+            if (settings.previewUrl && settings.previewUrl !== state.pendingUrl) URL.revokeObjectURL(settings.previewUrl);
+            settings.previewUrl = url;
+            $("simImage").src = url;
+            $("simImage").hidden = false;
+            $("simEmpty").hidden = true;
+        } catch (e) {
+            if (seq === settings.previewSeq && $("simImage").hidden) $("simEmpty").textContent = "Aperçu indisponible";
+        } finally {
+            if (seq === settings.previewSeq) $("simBadge").hidden = true;
+        }
+    }
+
+    async function saveSettings(redisplay) {
+        if (redisplay) {
+            await startDisplay("/api/v1/settings", {
+                method: "POST", headers: { "Content-Type": "application/json" }, body: settingsBody({ redisplay: true }),
+            }, { pendingUrl: settings.previewUrl, pendingFit: "contain" });
+            return;
+        }
+        try {
+            const { response, data } = await api("/api/v1/settings", {
+                method: "POST", headers: { "Content-Type": "application/json" }, body: settingsBody(),
+            });
+            if (!response.ok || !data.success) throw new Error(data.error);
+            toast("Réglages enregistrés : ils s'appliqueront à la prochaine image.");
+        } catch (e) {
+            toast(e.message || "Enregistrement impossible.", true);
+        }
+    }
+
+    async function saveClearToggle() {
+        const input = $("clearToggle");
+        try {
+            const { response, data } = await api("/api/v1/settings", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ clear_before_display: input.checked }),
+            });
+            if (!response.ok || !data.success) throw new Error(data.error);
+            toast(input.checked ? "L'écran sera nettoyé avant chaque image." : "Affichage rapide activé.");
+        } catch (e) {
+            input.checked = !input.checked;
+            toast(e.message || "Enregistrement impossible.", true);
+        }
+    }
+
+    const sizeFmt = new Intl.NumberFormat("fr", { maximumFractionDigits: 1 });
+    function bytes(value) {
+        const units = ["octets", "Ko", "Mo", "Go", "To"];
+        let i = 0;
+        while (value >= 1000 && i < units.length - 1) { value /= 1000; i++; }
+        return `${sizeFmt.format(value)} ${units[i]}`;
+    }
+
+    async function loadSystem() {
+        try {
+            const { response, data } = await api("/api/v1/system");
+            if (!response.ok) throw new Error();
+            const { total, used, free, photos_bytes, photos_count, images_bytes } = data.storage;
+            const percent = Math.round((used / total) * 100);
+            const bar = $("storageBar");
+            bar.style.width = `${percent}%`;
+            bar.className = "meter-bar" + (percent >= 95 ? " full" : percent >= 85 ? " warn" : "");
+            $("storagePercent").textContent = `${percent} % utilisé`;
+            $("storageFree").textContent = `${bytes(free)} libres sur ${bytes(total)}`;
+            const facts = [
+                ["Photos de l'app", `${photos_count} · ${bytes(photos_bytes)}`],
+                ["Images InkyPi (plugins compris)", bytes(images_bytes)],
+            ];
+            if (data.memory) facts.push(["Mémoire vive libre", `${bytes(data.memory.available)} sur ${bytes(data.memory.total)}`]);
+            if (data.model) facts.push(["Appareil", data.model]);
+            $("systemFacts").replaceChildren(...facts.map(([label, value]) => el("li", {}, [
+                el("span", { textContent: label }), el("span", { textContent: value }),
+            ])));
+        } catch (e) {
+            $("storageFree").textContent = "Espace disque indisponible";
+        }
+    }
+
+    function showSettingsTab() {
+        if (!settings.loaded) loadSettings(); else refreshPreview();   // the image may have changed
+        loadSystem();
+    }
+
+    for (const { key, input } of sliderInputs()) {
+        input.addEventListener("input", () => {
+            settings.values[key] = Number(input.value);
+            renderSliders();
+            schedulePreview();
+        });
+    }
+    $("resetSettings").addEventListener("click", () => {
+        settings.values = { ...SETTING_DEFAULTS };
+        renderSliders();
+        refreshPreview();
+    });
+    $("saveSettings").addEventListener("click", () => saveSettings(false));
+    $("applySettings").addEventListener("click", () => saveSettings(true));
+    $("clearToggle").addEventListener("change", saveClearToggle);
 
     // ---- wiring -------------------------------------------------------------
 

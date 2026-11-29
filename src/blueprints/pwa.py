@@ -18,16 +18,22 @@ Routes:
     POST   /api/v1/playlists/display      show one plugin instance now
     POST   /api/v1/playlists/next         show the next item of the active playlist
     DELETE /api/v1/pin                    release a pinned display
+    GET    /api/v1/settings               image settings (contrast, colours...) and panel info
+    POST   /api/v1/settings               save them, optionally redisplay the current image
+    POST   /api/v1/settings/preview       PNG simulating the current image on the panel
+    GET    /api/v1/system                 SD card space, photos, memory, Pi model
 
 A colour e-ink refresh can take well over a minute, so display requests
 answer 202 right away and the screen is updated by a background thread.
 The app follows progress through the "job" field of /api/v1/status.
 """
 
+import io
 import json
 import logging
 import os
 import re
+import shutil
 import threading
 import time
 import uuid
@@ -39,6 +45,7 @@ from flask import (Blueprint, Response, current_app, jsonify, redirect,
 from PIL import Image, ImageOps
 
 from blueprints import pwa_store as pwa_store_module
+from display.eink_palette import DEFAULT_STRENGTH, panel_for
 from plugins.plugin_registry import get_plugin_instance
 from refresh_task import ManualRefresh, PlaylistRefresh, RefreshTask
 from utils.app_utils import resolve_path
@@ -47,7 +54,7 @@ logger = logging.getLogger(__name__)
 pwa_bp = Blueprint("pwa", __name__)
 
 # Bump when the app shell (html/js/css/icons) changes, so phones pick up the new version.
-PWA_VERSION = "5"
+PWA_VERSION = "6"
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024   # the app resizes on the phone; this is only a safety net
 UPLOAD_PLUGIN_ID = "image_upload"     # upstream plugin reused to render photos
@@ -191,7 +198,10 @@ class DisplayJobs:
             return self._job is not None and self._job["state"] == "processing"
 
     def start(self, app, action, label=None, preview_url=None, on_success=None):
-        """Start a background job; returns its public view, or None if one is already running."""
+        """Start a background job; returns its public view, or None if one is already running.
+
+        `action` is a refresh action, or a callable that drives the display itself.
+        """
         with self._lock:
             if self._job is not None and self._job["state"] == "processing":
                 return None
@@ -214,7 +224,10 @@ class DisplayJobs:
     def _run(self, app, job, action, on_success):
         with app.app_context():
             try:
-                _show_now(action)
+                if callable(action):
+                    action()
+                else:
+                    _show_now(action)
                 if on_success:
                     on_success()
                 error = None
@@ -563,3 +576,179 @@ def playlist_next():
 def pin_release():
     _store().clear_pin()
     return jsonify({"success": True, "status": _status_payload()})
+
+
+# --- API: image settings -----------------------------------------------------
+
+# name -> (min, max, default); the same ranges as upstream's settings page
+IMAGE_SETTINGS = {
+    "brightness": (0.0, 2.0, 1.0),
+    "contrast": (0.0, 2.0, 1.0),
+    "saturation": (0.0, 2.0, 1.0),
+    "sharpness": (0.0, 2.0, 1.0),
+}
+
+
+def _settings_payload():
+    device_config = current_app.config["DEVICE_CONFIG"]
+    stored = device_config.get_config("image_settings", default=None) or {}
+    display_type = device_config.get_config("display_type", default=None)
+    panel = panel_for(display_type)
+    return {
+        "image": {key: float(stored.get(key, default)) for key, (_, _, default) in IMAGE_SETTINGS.items()},
+        "color_strength": float(device_config.get_config("eink_color_strength", default=DEFAULT_STRENGTH)),
+        "clear_before_display": bool(device_config.get_config("clear_before_display", default=False)),
+        "panel": {
+            "display_type": display_type,
+            "label": panel["label"] if panel else None,
+            "colors": [{"name": name, "hex": "#%02x%02x%02x" % rgb}
+                       for name, rgb in zip(panel["names"], panel["real"])] if panel else [],
+        },
+    }
+
+
+def _number(value, low, high):
+    number = float(value)
+    if not low <= number <= high:
+        raise ValueError
+    return round(number, 2)
+
+
+def _parse_settings(data):
+    """Validated settings from a request body; only the keys present are returned."""
+    parsed = {}
+    image = data.get("image")
+    if image is not None:
+        parsed["image"] = {key: _number(image[key], low, high)
+                           for key, (low, high, _) in IMAGE_SETTINGS.items() if key in image}
+    if "color_strength" in data:
+        parsed["color_strength"] = _number(data["color_strength"], 0.0, 1.0)
+    if "clear_before_display" in data:
+        if not isinstance(data["clear_before_display"], bool):
+            raise ValueError
+        parsed["clear_before_display"] = data["clear_before_display"]
+    return parsed
+
+
+def _redisplay_current():
+    """Show the current image again with the new settings (same image: the playlist would skip it)."""
+    device_config = current_app.config["DEVICE_CONFIG"]
+    display_manager = current_app.config["DISPLAY_MANAGER"]
+    refresh_task = current_app.config["REFRESH_TASK"]
+    with Image.open(device_config.current_image_file) as img:
+        image = img.copy()
+    # the refresh loop displays while holding this lock: never drive the panel at the same time
+    lock = getattr(refresh_task, "condition", None) or threading.Lock()
+    with lock:
+        display_manager.display_image(image)
+
+
+@pwa_bp.route("/api/v1/settings")
+def settings_get():
+    return jsonify(_settings_payload())
+
+
+@pwa_bp.route("/api/v1/settings", methods=["POST"])
+def settings_save():
+    device_config = current_app.config["DEVICE_CONFIG"]
+    data = request.get_json(silent=True) or {}
+    try:
+        parsed = _parse_settings(data)
+    except (ValueError, TypeError, KeyError):
+        return jsonify({"success": False, "error": "Réglages invalides."}), 400
+
+    redisplay = bool(data.get("redisplay"))
+    if redisplay:
+        if not os.path.exists(device_config.current_image_file):
+            return jsonify({"success": False, "error": "Aucune image à réafficher."}), 400
+        if display_jobs.busy():
+            return _busy_response()
+
+    if "image" in parsed:
+        # keep keys this app does not manage (e.g. inky_saturation)
+        image_settings = dict(device_config.get_config("image_settings", default=None) or {})
+        image_settings.update(parsed["image"])
+        device_config.update_value("image_settings", image_settings)
+    if "color_strength" in parsed:
+        device_config.update_value("eink_color_strength", parsed["color_strength"])
+    if "clear_before_display" in parsed:
+        device_config.update_value("clear_before_display", parsed["clear_before_display"])
+    device_config.write_config()
+    logger.info(f"PWA settings saved: {parsed}")
+
+    payload = {"success": True, "settings": _settings_payload()}
+    if redisplay:
+        job = display_jobs.start(current_app._get_current_object(), _redisplay_current,
+                                 label="Nouveaux réglages")
+        if job is None:
+            return _busy_response()
+        payload.update(job=job, status=_status_payload())
+        return jsonify(payload), 202
+    return jsonify(payload)
+
+
+@pwa_bp.route("/api/v1/settings/preview", methods=["POST"])
+def settings_preview():
+    device_config = current_app.config["DEVICE_CONFIG"]
+    data = request.get_json(silent=True) or {}
+    try:
+        parsed = _parse_settings(data)
+    except (ValueError, TypeError, KeyError):
+        return jsonify({"success": False, "error": "Réglages invalides."}), 400
+    if not os.path.exists(device_config.current_image_file):
+        return jsonify({"success": False, "error": "Aucune image affichée pour l'instant."}), 404
+
+    current = _settings_payload()
+    enhancement = {**current["image"], **parsed.get("image", {})}
+    strength = parsed.get("color_strength", current["color_strength"])
+    with Image.open(device_config.current_image_file) as img:
+        image = img.convert("RGB")
+    preview = current_app.config["DISPLAY_MANAGER"].preview_image(image, enhancement, strength)
+
+    buf = io.BytesIO()
+    preview.save(buf, "PNG", compress_level=1)   # dithered pixels: JPEG would blur them
+    buf.seek(0)
+    return send_file(buf, mimetype="image/png", max_age=0)
+
+
+# --- API: system (SD card, memory) -------------------------------------------
+
+def _dir_size(path):
+    total = 0
+    for root, _, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.path.getsize(os.path.join(root, name))
+            except OSError:
+                pass
+    return total
+
+
+def _pi_model():
+    try:
+        with open("/proc/device-tree/model", encoding="utf-8") as f:
+            return f.read().strip("\x00\n ")
+    except OSError:
+        return None
+
+
+@pwa_bp.route("/api/v1/system")
+def system():
+    disk = shutil.disk_usage(resolve_path(""))
+    payload = {
+        "storage": {
+            "total": disk.total, "used": disk.used, "free": disk.free,
+            "photos_bytes": _dir_size(_store().photo_dir()),
+            "photos_count": len(_store().photos()),
+            "images_bytes": _dir_size(resolve_path(os.path.join("static", "images"))),
+        },
+        "memory": None,
+        "model": _pi_model(),
+    }
+    try:
+        import psutil
+        memory = psutil.virtual_memory()
+        payload["memory"] = {"total": memory.total, "available": memory.available}
+    except Exception:
+        pass
+    return jsonify(payload)

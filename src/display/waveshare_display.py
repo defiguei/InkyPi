@@ -4,6 +4,7 @@ import logging
 import sys
 
 from display.abstract_display import AbstractDisplay
+from display.eink_palette import DEFAULT_STRENGTH, panel_for, reduce_colors
 from PIL import Image
 from pathlib import Path
 from plugins.plugin_registry import get_plugin_instance
@@ -123,11 +124,17 @@ class WaveshareDisplay(AbstractDisplay):
         # Assume device was in sleep mode.
         self.epd_display_init()
 
-        # Clear residual pixels before updating the image.
-        self.epd_display.Clear()
+        # Clearing first means two full refreshes per image (twice as slow); a
+        # colour panel fully redraws anyway, so it is opt-in (InkyPi fork).
+        if self.device_config.get_config("clear_before_display", default=False):
+            self.epd_display.Clear()
 
         # Display the image on the WS display.
         if not self.bi_color_display:
+            panel = panel_for(self.device_config.get_config("display_type"))
+            if panel:
+                strength = self.device_config.get_config("eink_color_strength", default=DEFAULT_STRENGTH)
+                image = reduce_colors(image, panel, strength)
             self.epd_display.display(self.epd_display.getbuffer(image))
         else:
             black_layer, red_layer = split_image_for_bi_color_epd(image)

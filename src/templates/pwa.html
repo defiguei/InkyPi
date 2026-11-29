@@ -124,6 +124,74 @@
             <div id="playlistList" class="stack"></div>
             <p class="meta center" id="playlistFooter"></p>
         </div>
+
+        <!-- ===== Réglages ===== -->
+        <div class="panel" id="panel-reglages" data-panel="reglages" hidden>
+            <section class="card" aria-labelledby="imageTitle">
+                <div class="card-head">
+                    <h2 id="imageTitle">Rendu de l'image</h2>
+                    <span class="meta" id="panelLabel"></span>
+                </div>
+                <div class="frame sim" id="simFrame">
+                    <img id="simImage" alt="Simulation de l'image actuelle sur l'écran e-ink" hidden>
+                    <p class="frame-empty" id="simEmpty">Chargement…</p>
+                    <span class="sim-badge" id="simBadge" hidden>Calcul…</span>
+                </div>
+                <p class="meta">Simulation de l'image actuelle avec les pigments de l'écran. Vue de près, l'écran mélange les points de couleur.</p>
+                <div class="swatches" id="swatches" aria-label="Couleurs de l'écran"></div>
+
+                <div class="sliders" id="sliders">
+                    <label class="slider" data-key="color_strength">
+                        <span>Couleurs fidèles <output></output></span>
+                        <input type="range" min="0" max="1" step="0.05">
+                        <small>0 = comme le driver Waveshare · 1 = calcule avec les vraies teintes de l'écran</small>
+                    </label>
+                    <label class="slider" data-key="contrast">
+                        <span>Contraste <output></output></span>
+                        <input type="range" min="0" max="2" step="0.05">
+                    </label>
+                    <label class="slider" data-key="saturation">
+                        <span>Saturation <output></output></span>
+                        <input type="range" min="0" max="2" step="0.05">
+                    </label>
+                    <label class="slider" data-key="brightness">
+                        <span>Luminosité <output></output></span>
+                        <input type="range" min="0" max="2" step="0.05">
+                    </label>
+                    <label class="slider" data-key="sharpness">
+                        <span>Netteté <output></output></span>
+                        <input type="range" min="0" max="2" step="0.05">
+                    </label>
+                </div>
+
+                <div class="actions wrap">
+                    <button type="button" class="btn secondary" id="resetSettings">Réinitialiser</button>
+                    <button type="button" class="btn secondary" id="saveSettings">Enregistrer</button>
+                    <button type="button" class="btn primary" id="applySettings">Enregistrer et réafficher</button>
+                </div>
+            </section>
+
+            <section class="card" aria-labelledby="refreshTitle">
+                <h2 id="refreshTitle">Rafraîchissement</h2>
+                <label class="switch">
+                    <input type="checkbox" id="clearToggle">
+                    <span>
+                        <strong>Nettoyer l'écran avant chaque image</strong>
+                        <small>Deux passages au lieu d'un : environ deux fois plus lent. À activer seulement si des traces de l'image précédente restent visibles.</small>
+                    </span>
+                </label>
+            </section>
+
+            <section class="card" aria-labelledby="storageTitle">
+                <div class="card-head">
+                    <h2 id="storageTitle">Carte SD</h2>
+                    <span class="meta" id="storagePercent"></span>
+                </div>
+                <div class="meter" aria-hidden="true"><div class="meter-bar" id="storageBar"></div></div>
+                <p class="storage-free" id="storageFree">Chargement…</p>
+                <ul class="facts" id="systemFacts"></ul>
+            </section>
+        </div>
     </main>
 
     <nav class="tabbar" aria-label="Sections">
@@ -138,6 +206,10 @@
         <a href="#playlists" class="tab" data-tab="playlists">
             <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M4 6h16M4 12h10M4 18h7M17 15v6l4-3z"/></svg>
             <span>Playlists</span>
+        </a>
+        <a href="#reglages" class="tab" data-tab="reglages">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M9 14v6"/></svg>
+            <span>Réglages</span>
         </a>
     </nav>
 
