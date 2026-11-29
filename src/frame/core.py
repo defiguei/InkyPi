@@ -49,6 +49,27 @@ class FrameState(JsonFile):
                                       "pin": None, "now": None, "cursors": {}})
 
 
+def system_timezone():
+    """The Pi's own timezone (set by Raspberry Pi Imager / timedatectl), used when device.json has none."""
+    try:
+        path = os.path.realpath("/etc/localtime")
+        marker = "zoneinfo" + os.sep
+        if marker in path:
+            name = path.split(marker, 1)[1].replace(os.sep, "/")
+            if name in pytz.all_timezones_set:
+                return name
+    except OSError:
+        pass
+    try:
+        with open("/etc/timezone", encoding="utf-8") as f:
+            name = f.read().strip()
+        if name in pytz.all_timezones_set:
+            return name
+    except OSError:
+        pass
+    return "UTC"
+
+
 def _parse(iso):
     try:
         return datetime.fromisoformat(iso) if iso else None
@@ -73,7 +94,7 @@ class Frame:
 
     def tz(self):
         try:
-            return pytz.timezone(self.device_config.get_config("timezone", default=None) or "UTC")
+            return pytz.timezone(self.device_config.get_config("timezone", default=None) or system_timezone())
         except pytz.UnknownTimeZoneError:
             return pytz.utc
 

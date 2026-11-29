@@ -56,7 +56,7 @@ def _settings_payload():
             "name": config.get_config("name", default=None) or "InkyPi",
             "orientation": config.get_config("orientation", default="horizontal"),
             "inverted": bool(config.get_config("inverted_image", default=False)),
-            "timezone": config.get_config("timezone", default=None) or "UTC",
+            "timezone": frame().tz().zone,
         },
         "timezones": pytz.common_timezones,
         "image": {key: float(stored.get(key, default)) for key, (_, _, default) in IMAGE_SETTINGS.items()},

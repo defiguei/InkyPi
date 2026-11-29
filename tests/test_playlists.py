@@ -179,3 +179,11 @@ def test_next_button_without_playlist(env):
 def test_root_answers_200_for_the_autoupdate_health_check(env):
     r = env.client.get("/")
     assert r.status_code == 200 and b"/app/" in r.data
+
+
+def test_timezone_falls_back_to_the_system_one(env, monkeypatch):
+    import frame.core as core
+    env.config.config.pop("timezone")
+    monkeypatch.setattr(core, "system_timezone", lambda: "Europe/Zurich")
+    assert env.frame.tz().zone == "Europe/Zurich"
+    assert env.client.get("/api/v1/settings").get_json()["frame"]["timezone"] == "Europe/Zurich"
