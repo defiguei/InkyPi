@@ -177,3 +177,14 @@ def test_display_manager_preview_simulates_panel(tmp_path):
     preview = manager.preview_image(gradient().resize((480, 800)), {}, 0.5, panel_type="epd7in3e")
     assert preview.size == (480, 800)   # shown the way the frame hangs, not the panel's native way
     assert {c for _, c in preview.getcolors(1 << 16)} <= set(SPECTRA["real"])
+
+
+def test_display_drivers_import():
+    """The drivers are imported in a try/except by the display manager: a broken import would only show on the Pi."""
+    import importlib
+    importlib.import_module("display.waveshare_display")
+    try:
+        importlib.import_module("inky")
+    except ImportError:
+        return   # Pimoroni library not installed on this machine
+    importlib.import_module("display.inky_display")

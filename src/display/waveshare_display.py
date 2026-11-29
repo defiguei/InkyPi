@@ -7,7 +7,6 @@ from display.abstract_display import AbstractDisplay
 from display.eink_palette import DEFAULT_STRENGTH, panel_for, reduce_colors
 from PIL import Image
 from pathlib import Path
-from plugins.plugin_registry import get_plugin_instance
 
 logger = logging.getLogger(__name__)
 
