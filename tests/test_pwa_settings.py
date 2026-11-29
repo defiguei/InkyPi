@@ -6,9 +6,7 @@ import threading
 import pytest
 from PIL import Image
 
-import blueprints.pwa as pwa
 from display.eink_palette import PANELS, panel_for, reduce_colors
-from tests.test_pwa import FakeConfig, ctx, wait_job  # noqa: F401  (ctx is a fixture)
 
 SPECTRA = PANELS["spectra6"]
 
@@ -61,63 +59,39 @@ def test_measured_palette_keeps_light_greys_lighter_than_pure_palette():
 
 # --- settings API ------------------------------------------------------------
 
-class FakeDisplayManager:
-    def __init__(self):
-        self.displayed = []
-        self.previews = []
-
-    def display_image(self, image, image_settings=[]):
-        self.displayed.append(image.size)
-
-    def preview_image(self, image, enhancement, color_strength=None):
-        self.previews.append((enhancement, color_strength))
-        return image
-
-
-def _setup(ctx):
-    app, client, tmp_path = ctx
-    config = app.config["DEVICE_CONFIG"]
-    config.values["display_type"] = "epd7in3e"
-    config.written = 0
-
-    def update_value(key, value, write=False):
-        config.values[key] = value
-
-    def write_config():
-        config.written += 1
-
-    config.update_value = update_value
-    config.write_config = write_config
-    app.config["DISPLAY_MANAGER"] = FakeDisplayManager()
-    app.config["REFRESH_TASK"].condition = threading.Lock()
-    return app, client, tmp_path, config
-
-
-def post_json(client, url, body):
-    return client.post(url, data=json.dumps(body), content_type="application/json")
-
-
-def test_settings_defaults_and_panel(ctx):
-    _, client, _, _ = _setup(ctx)
-    data = client.get("/api/v1/settings").get_json()
+def test_settings_defaults_and_panel(env):
+    data = env.client.get("/api/v1/settings").get_json()
     assert data["image"] == {"brightness": 1.0, "contrast": 1.0, "saturation": 1.0, "sharpness": 1.0}
     assert data["color_strength"] == 0.8
     assert data["clear_before_display"] is False
     assert data["panel"]["display_type"] == "epd7in3e"
     assert [c["name"] for c in data["panel"]["colors"]] == SPECTRA["names"]
+    assert data["frame"] == {"name": "Test Frame", "orientation": "horizontal", "inverted": False, "timezone": "Europe/Zurich"}
+    assert "Europe/Zurich" in data["timezones"]
 
 
-def test_settings_save_keeps_unmanaged_keys(ctx):
-    _, client, _, config = _setup(ctx)
-    config.values["image_settings"] = {"contrast": 1.0, "inky_saturation": 0.7}
-    r = post_json(client, "/api/v1/settings",
-                  {"image": {"contrast": 1.3, "saturation": 1.2}, "color_strength": 0.8, "clear_before_display": True})
+def saved(env):
+    with open(env.config.config_file, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def test_settings_save_keeps_unmanaged_keys(env):
+    env.config.update_value("image_settings", {"contrast": 1.0, "inky_saturation": 0.7}, write=True)
+    r = env.post("/api/v1/settings", {"image": {"contrast": 1.3, "saturation": 1.2}, "color_strength": 0.8,
+                                      "clear_before_display": True})
     assert r.status_code == 200
-    assert config.values["image_settings"] == {"contrast": 1.3, "saturation": 1.2, "inky_saturation": 0.7}
-    assert config.values["eink_color_strength"] == 0.8
-    assert config.values["clear_before_display"] is True
-    assert config.written == 1
+    stored = saved(env)
+    assert stored["image_settings"] == {"contrast": 1.3, "saturation": 1.2, "inky_saturation": 0.7}
+    assert stored["eink_color_strength"] == 0.8 and stored["clear_before_display"] is True
     assert r.get_json()["settings"]["image"]["contrast"] == 1.3
+
+
+def test_frame_settings(env, monkeypatch):
+    import blueprints.settings_api as settings_api
+    monkeypatch.setattr(settings_api, "_set_system_timezone", lambda name: None)
+    r = env.post("/api/v1/settings", {"name": "  Salon  ", "orientation": "vertical", "timezone": "Europe/Paris"})
+    assert r.get_json()["settings"]["frame"]["name"] == "Salon"
+    assert saved(env)["orientation"] == "vertical" and env.frame.size() == (480, 800)
 
 
 @pytest.mark.parametrize("body", [
@@ -125,61 +99,61 @@ def test_settings_save_keeps_unmanaged_keys(ctx):
     {"image": {"contrast": "abc"}},
     {"color_strength": -0.1},
     {"clear_before_display": "yes"},
+    {"name": "   "},
+    {"orientation": "diagonal"},
+    {"timezone": "Mars/Olympus"},
 ])
-def test_settings_rejects_bad_values(ctx, body):
-    _, client, _, config = _setup(ctx)
-    assert post_json(client, "/api/v1/settings", body).status_code == 400
-    assert config.written == 0
+def test_settings_rejects_bad_values(env, body):
+    before = saved(env)
+    assert env.post("/api/v1/settings", body).status_code == 400
+    assert saved(env) == before
 
 
-def test_settings_redisplay_runs_a_job(ctx):
-    app, client, tmp_path, config = _setup(ctx)
-    r = post_json(client, "/api/v1/settings", {"redisplay": True})
-    assert r.status_code == 400   # nothing displayed yet
-
-    Image.new("RGB", (800, 480), "red").save(config.current_image_file)
-    r = post_json(client, "/api/v1/settings", {"image": {"contrast": 1.2}, "redisplay": True})
+def test_settings_redisplay_redraws_the_current_photo(env):
+    assert env.post("/api/v1/settings", {"redisplay": True}).status_code == 400   # nothing displayed yet
+    photo = env.import_photo()
+    env.post(f"/api/v1/library/photos/{photo['id']}/display")
+    env.wait_job()
+    r = env.post("/api/v1/settings", {"orientation": "vertical", "redisplay": True})
     assert r.status_code == 202
-    assert wait_job(client)["state"] == "done"
-    assert app.config["DISPLAY_MANAGER"].displayed == [(800, 480)]
+    assert env.wait_job()["state"] == "done"
+    assert env.dm.shown[-1].size == (480, 800)    # drawn again for the new orientation
 
 
-def test_settings_redisplay_refused_while_busy(ctx):
-    app, client, _, config = _setup(ctx)
-    Image.new("RGB", (800, 480), "red").save(config.current_image_file)
+def test_settings_redisplay_refused_while_busy(env):
+    Image.new("RGB", (800, 480), "red").save(env.config.current_image_file)
     gate = threading.Event()
-    pwa.display_jobs.start(app, lambda: gate.wait(5), label="busy")
+    env.frame.jobs.start(lambda: gate.wait(5), label="busy")
     try:
-        r = post_json(client, "/api/v1/settings", {"image": {"contrast": 1.4}, "redisplay": True})
-        assert r.status_code == 409
-        assert config.written == 0
+        before = saved(env)
+        assert env.post("/api/v1/settings", {"image": {"contrast": 1.4}, "redisplay": True}).status_code == 409
+        assert saved(env) == before
     finally:
         gate.set()
-        wait_job(client)
+        env.wait_job()
 
 
-def test_preview_returns_png_with_requested_settings(ctx):
-    app, client, _, config = _setup(ctx)
-    assert post_json(client, "/api/v1/settings/preview", {}).status_code == 404
-
-    Image.new("RGB", (800, 480), "blue").save(config.current_image_file)
-    r = post_json(client, "/api/v1/settings/preview", {"image": {"contrast": 1.5}, "color_strength": 0.2})
+def test_preview_returns_png_with_requested_settings(env):
+    assert env.post("/api/v1/settings/preview", {}).status_code == 404
+    Image.new("RGB", (800, 480), "blue").save(env.config.current_image_file)
+    r = env.post("/api/v1/settings/preview", {"image": {"contrast": 1.5}, "color_strength": 0.2})
     assert r.status_code == 200 and r.mimetype == "image/png"
     assert Image.open(io.BytesIO(r.data)).size == (800, 480)
-    enhancement, strength = app.config["DISPLAY_MANAGER"].previews[-1]
+    enhancement, strength = env.dm.previews[-1]
     assert enhancement["contrast"] == 1.5 and enhancement["brightness"] == 1.0
     assert strength == 0.2
 
 
 # --- system API --------------------------------------------------------------
 
-def test_system_reports_storage(ctx):
-    _, client, tmp_path, _ = _setup(ctx)
-    data = client.get("/api/v1/system").get_json()
+def test_system_reports_storage(env):
+    env.import_photo()
+    data = env.client.get("/api/v1/system").get_json()
     storage = data["storage"]
     assert storage["total"] > 0 and 0 <= storage["free"] <= storage["total"]
-    assert storage["photos_count"] == 0
+    assert storage["photos_count"] == 1 and storage["photos_bytes"] > 0
     assert "memory" in data and "model" in data
+    assert env.post("/api/v1/system/power", {"action": "explode"}).status_code == 400
 
 
 # --- display manager preview -------------------------------------------------
@@ -187,9 +161,19 @@ def test_system_reports_storage(ctx):
 def test_display_manager_preview_simulates_panel(tmp_path):
     from display.display_manager import DisplayManager
 
-    config = FakeConfig(tmp_path)
-    config.values.update(display_type="mock", orientation="vertical", resolution=[800, 480])
-    manager = DisplayManager(config)
+    values = {"display_type": "mock", "orientation": "vertical", "resolution": [800, 480],
+              "output_dir": str(tmp_path / "mock")}
+
+    class Config:
+        current_image_file = str(tmp_path / "current.png")
+
+        def get_config(self, key=None, default={}):
+            return values.get(key, default)
+
+        def get_resolution(self):
+            return 800, 480
+
+    manager = DisplayManager(Config())
     preview = manager.preview_image(gradient().resize((480, 800)), {}, 0.5, panel_type="epd7in3e")
     assert preview.size == (480, 800)   # shown the way the frame hangs, not the panel's native way
     assert {c for _, c in preview.getcolors(1 << 16)} <= set(SPECTRA["real"])

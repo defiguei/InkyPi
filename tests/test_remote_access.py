@@ -8,11 +8,10 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-import blueprints.pwa as pwa
+import blueprints.settings_api as settings_api
 from utils import remote_access, welcome
 from utils.setup_screen import _remote_card, welcome_image
 from utils.setup_screen import test_pattern as make_test_pattern   # not a test
-from tests.test_pwa import ctx, wait_job  # noqa: F401  (ctx is a fixture)
 
 SRC_DIR = os.path.join(os.path.dirname(__file__), "..", "src")
 LOCAL = {"hostname": "inkypi", "ip": "192.168.1.20", "wifi": "Maison",
@@ -132,7 +131,6 @@ def test_test_pattern_shows_each_panel_colour():
 
 def test_welcome_show_redraws_once_logged_in(monkeypatch):
     shown = []
-    manager = SimpleNamespace(display_image=lambda image: shown.append(image.size))
     config = SimpleNamespace(get_config=lambda key, default=None: {"resolution": None}.get(key, default),
                              get_resolution=lambda: (800, 480))
     infos = iter([{"state": "needs_login", "auth_url": "https://login.tailscale.com/a/1"},
@@ -142,7 +140,7 @@ def test_welcome_show_redraws_once_logged_in(monkeypatch):
     watchers = []
     monkeypatch.setattr(welcome.remote_access, "watch_login", lambda callback: watchers.append(callback))
 
-    welcome.show(config, manager, threading.Lock())
+    welcome.show(config, lambda image: shown.append(image.size))
     assert shown == [(800, 480)] and len(watchers) == 1
     watchers[0]()   # the login finished
     assert shown == [(800, 480), (800, 480)]
@@ -151,10 +149,10 @@ def test_welcome_show_redraws_once_logged_in(monkeypatch):
 
 # --- endpoints ---------------------------------------------------------------
 
-def test_access_endpoint(ctx, monkeypatch):
-    _, client, _ = ctx
+def test_access_endpoint(env, monkeypatch):
+    client = env.client
     fake_cli(monkeypatch, RUNNING, SERVE_ON)
-    monkeypatch.setattr(pwa.remote_access, "local_info", lambda port=80: LOCAL)
+    monkeypatch.setattr(settings_api.remote_access, "local_info", lambda port=80: LOCAL)
     data = client.get("/api/v1/access").get_json()
     assert data["local"] == LOCAL
     assert data["remote"]["state"] == "running" and data["remote"]["url"].endswith("/app/")
@@ -162,43 +160,37 @@ def test_access_endpoint(ctx, monkeypatch):
     assert client.get("/api/v1/access", headers={"X-Forwarded-Proto": "https"}).get_json()["https"] is True
 
 
-def test_access_endpoint_remote_off(ctx, monkeypatch):
-    app, client, _ = ctx
-    app.config["DEVICE_CONFIG"].values["remote_access"] = "off"
-    monkeypatch.setattr(pwa.remote_access, "local_info", lambda port=80: LOCAL)
+def test_access_endpoint_remote_off(env, monkeypatch):
+    client = env.client
+    env.config.update_value("remote_access", "off")
+    monkeypatch.setattr(settings_api.remote_access, "local_info", lambda port=80: LOCAL)
     assert client.get("/api/v1/access").get_json()["remote"] == {"state": "off"}
     assert client.post("/api/v1/access/connect").status_code == 400
 
 
-def test_connect_returns_login_url_and_watches(ctx, monkeypatch):
-    _, client, _ = ctx
-    monkeypatch.setattr(pwa.remote_access, "local_info", lambda port=80: LOCAL)
-    monkeypatch.setattr(pwa.remote_access, "tailscale_installed", lambda: True)
-    monkeypatch.setattr(pwa.welcome, "remote_state", lambda cfg, start_login=False:
+def test_connect_returns_login_url_and_watches(env, monkeypatch):
+    client = env.client
+    monkeypatch.setattr(settings_api.remote_access, "local_info", lambda port=80: LOCAL)
+    monkeypatch.setattr(settings_api.remote_access, "tailscale_installed", lambda: True)
+    monkeypatch.setattr(settings_api.welcome, "remote_state", lambda cfg, start_login=False:
                         {"state": "needs_login", "auth_url": "https://login.tailscale.com/a/9"})
     watched = []
-    monkeypatch.setattr(pwa.remote_access, "watch_login", lambda cb: watched.append(cb))
+    monkeypatch.setattr(settings_api.remote_access, "watch_login", lambda cb: watched.append(cb))
     r = client.post("/api/v1/access/connect")
     assert r.status_code == 200
     assert r.get_json()["remote"]["auth_url"] == "https://login.tailscale.com/a/9"
     assert len(watched) == 1
 
 
-def test_screen_test_and_welcome_jobs(ctx, monkeypatch):
-    app, client, _ = ctx
-    monkeypatch.setenv("SRC_DIR", SRC_DIR)   # fonts
-    shown = []
-    app.config["DISPLAY_MANAGER"] = SimpleNamespace(display_image=lambda image: shown.append(image))
-    app.config["REFRESH_TASK"].condition = threading.Lock()
-    app.config["DEVICE_CONFIG"].values["display_type"] = "epd7in3e"
-
+def test_screen_test_and_welcome_jobs(env, monkeypatch):
+    client = env.client
     assert client.post("/api/v1/screen/test").status_code == 202
-    assert wait_job(client)["state"] == "done"
+    assert env.wait_job()["state"] == "done"
 
-    monkeypatch.setattr(pwa.welcome, "remote_state", lambda cfg, start_login=False: None)
-    monkeypatch.setattr(pwa.welcome.remote_access, "local_info", lambda port=80: LOCAL)
+    monkeypatch.setattr(welcome, "remote_state", lambda cfg, start_login=False: None)
+    monkeypatch.setattr(welcome.remote_access, "local_info", lambda port=80: LOCAL)
     assert client.post("/api/v1/screen/welcome").status_code == 202
-    job = wait_job(client)
+    job = env.wait_job()
     assert job["state"] == "done", job
-    assert [img.size for img in shown] == [(800, 480), (800, 480)]
-    assert all(isinstance(img, Image.Image) for img in shown)
+    assert [img.size for img in env.dm.shown] == [(800, 480), (800, 480)]
+    assert client.get("/api/v1/status").get_json()["current"]["label"] == "Écran d'accueil"

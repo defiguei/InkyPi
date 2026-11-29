@@ -108,7 +108,7 @@ frame_busy() {
 
 needs_full_update() {   # old new
     git_ diff --name-only "$1" "$2" -- install/requirements.txt install/debian-requirements.txt \
-        install/inkypi.service install/inkypi install/cli install/update_vendors.sh | grep -q .
+        install/inkypi.service install/inkypi install/update.sh | grep -q .
 }
 
 restart() {

@@ -99,7 +99,7 @@ check_system() {
 
   case "$arch" in
     aarch64|armv7l) ;;
-    armv6l) fail "Ce Pi (Pi Zero W 1re génération ou Pi 1) est trop ancien : Chromium, utilisé par les plugins Météo, Calendrier, Horloge…, n'existe pas pour lui. Il faut au minimum un Pi Zero 2 W." ;;
+    armv6l) fail "Ce Pi (Pi Zero W 1re génération ou Pi 1) est trop ancien et n'est pas pris en charge. Il faut au minimum un Pi Zero 2 W." ;;
     *) fail "Processeur $arch non pris en charge : ce script est fait pour un Raspberry Pi." ;;
   esac
   [ "$mem_mb" -ge 400 ] || warn "Moins de 400 Mo de RAM : l'installation sera lente."

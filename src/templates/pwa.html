@@ -18,7 +18,9 @@
     <link rel="icon" type="image/png" sizes="192x192" href="{{ url_for('static', filename='pwa/icons/icon-192.png') }}">
 
     <link rel="stylesheet" href="{{ url_for('static', filename='pwa/app.css') }}?v={{ version }}">
-    <script src="{{ url_for('static', filename='pwa/app.js') }}?v={{ version }}" defer></script>
+    {% for script in ["core", "photos", "playlists", "widgets", "settings"] %}
+    <script src="{{ url_for('static', filename='pwa/' ~ script ~ '.js') }}?v={{ version }}" defer></script>
+    {% endfor %}
 </head>
 <body>
     <header class="topbar">
@@ -26,7 +28,6 @@
             <span class="status-dot" id="statusDot" aria-hidden="true"></span>
             <h1 id="frameName">InkyPi</h1>
         </div>
-        <a class="link-classic" href="{{ url_for('main.main_page') }}">Interface complète</a>
     </header>
 
     <main>
@@ -58,7 +59,10 @@
                     <span class="pin-badge" id="pinText">Gardée affichée</span>
                     <button type="button" class="btn small secondary" id="unpinBtn">Libérer</button>
                 </div>
-                <p class="meta" id="nextChange" hidden></p>
+                <div class="playlist-row" id="playlistRow" hidden>
+                    <p class="meta" id="playlistText"></p>
+                    <button type="button" class="btn small secondary" id="nextBtn" data-display>Suivante</button>
+                </div>
             </section>
 
             <section class="card" aria-labelledby="sendTitle">
@@ -97,6 +101,11 @@
                         <label><input type="radio" name="pin" value="forever"><span>Toujours</span></label>
                     </fieldset>
 
+                    <label class="field inline">
+                        <span>Ranger dans</span>
+                        <select id="sendFolder"></select>
+                    </label>
+
                     <div class="actions">
                         <button type="button" class="btn secondary" id="changeBtn">Changer</button>
                         <button type="button" class="btn primary" id="sendBtn">Afficher sur le cadre</button>
@@ -109,24 +118,139 @@
 
         <!-- ===== Photos ===== -->
         <div class="panel" id="panel-photos" data-panel="photos" hidden>
-            <section class="card" aria-labelledby="photosTitle">
+            <section class="card import-card" id="importCard" hidden aria-live="polite">
                 <div class="card-head">
-                    <h2 id="photosTitle">Mes photos</h2>
-                    <span class="meta" id="photosCount"></span>
+                    <h2 id="importTitle">Import</h2>
+                    <button type="button" class="btn small secondary" id="importStop">Arrêter</button>
                 </div>
-                <div class="photo-grid" id="photoGrid"></div>
-                <p class="empty" id="photosEmpty" hidden>Aucune photo envoyée pour l'instant.</p>
+                <div class="meter"><div class="meter-bar" id="importBar"></div></div>
+                <p class="meta" id="importText"></p>
+                <ul class="import-errors" id="importErrors"></ul>
+                <button type="button" class="btn secondary" id="importRetry" hidden>Réessayer les photos en erreur</button>
             </section>
+
+            <div class="library-bar">
+                <div class="chips" id="folderChips" role="tablist" aria-label="Dossiers"></div>
+                <div class="toolbar">
+                    <input type="search" id="photoSearch" placeholder="Rechercher (nom, lieu)" aria-label="Rechercher une photo">
+                    <select id="photoSort" aria-label="Trier par">
+                        <option value="taken">Date de prise</option>
+                        <option value="imported">Date d'import</option>
+                        <option value="place">Lieu</option>
+                        <option value="name">Nom</option>
+                    </select>
+                    <button type="button" class="icon-btn" id="sortDir" aria-label="Inverser l'ordre" title="Inverser l'ordre">
+                        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4"/></svg>
+                    </button>
+                </div>
+                <div class="toolbar">
+                    <button type="button" class="btn small secondary" id="selectBtn">Sélectionner</button>
+                    <label class="btn small primary" for="importInput">Importer des photos</label>
+                    <input type="file" id="importInput" accept="image/*" multiple hidden>
+                </div>
+            </div>
+
+            <div class="folder-head" id="folderHead" hidden>
+                <h2 id="folderTitle"></h2>
+                <div class="folder-actions">
+                    <button type="button" class="btn small secondary" id="folderPlaylist">Playlist</button>
+                    <button type="button" class="btn small secondary" id="folderRename">Renommer</button>
+                    <button type="button" class="btn small danger" id="folderDelete">Supprimer</button>
+                </div>
+            </div>
+
+            <div id="photoGroups" class="photo-groups"></div>
+            <p class="empty" id="photosEmpty" hidden></p>
+            <p class="meta center" id="photosCount"></p>
         </div>
 
         <!-- ===== Playlists ===== -->
         <div class="panel" id="panel-playlists" data-panel="playlists" hidden>
+            <button type="button" class="btn primary" id="newPlaylistBtn">Nouvelle playlist</button>
             <div id="playlistList" class="stack"></div>
-            <p class="meta center" id="playlistFooter"></p>
+            <p class="meta center" id="playlistHelp">Quand plusieurs playlists sont actives en même temps, celle qui a des dates gagne, puis celle qui a des horaires, puis la plus récente.</p>
+        </div>
+
+        <!-- ===== Widgets ===== -->
+        <div class="panel" id="panel-widgets" data-panel="widgets" hidden>
+            <section class="card" aria-labelledby="sourcesTitle">
+                <h2 id="sourcesTitle">Sources</h2>
+                <div class="source">
+                    <div class="source-head">
+                        <strong>Lieu pour la météo</strong>
+                        <span class="meta" id="locationText">Aucun</span>
+                    </div>
+                    <div class="place-search">
+                        <input type="search" id="placeInput" placeholder="Chercher une ville" autocomplete="off" aria-label="Chercher une ville">
+                        <ul class="place-results" id="placeResults"></ul>
+                    </div>
+                </div>
+                <div class="source">
+                    <div class="source-head">
+                        <strong>Calendriers</strong>
+                        <span class="meta" id="calendarsText"></span>
+                    </div>
+                    <ul class="rows" id="calendarList"></ul>
+                    <details class="add-calendar" id="addCalendar">
+                        <summary>Ajouter un calendrier</summary>
+                        <div class="form-grid">
+                            <label class="field"><span>Nom</span><input id="calName" placeholder="Perso" maxlength="40"></label>
+                            <label class="field"><span>Couleur</span><select id="calColor"></select></label>
+                            <label class="field wide"><span>Lien iCal (.ics)</span><input id="calUrl" placeholder="https://calendar.google.com/…/basic.ics" inputmode="url" autocomplete="off"></label>
+                        </div>
+                        <p class="hint">Google Agenda (sur ordinateur) : Paramètres → ton agenda → « Adresse secrète au format iCal ». iCloud : partager l'agenda en « Calendrier public ».</p>
+                        <button type="button" class="btn primary" id="calAdd">Ajouter</button>
+                    </details>
+                </div>
+            </section>
+            <div id="widgetList" class="stack"></div>
         </div>
 
         <!-- ===== Réglages ===== -->
         <div class="panel" id="panel-reglages" data-panel="reglages" hidden>
+            <section class="card" aria-labelledby="frameTitle">
+                <h2 id="frameTitle">Cadre</h2>
+                <label class="field"><span>Nom</span><input id="setName" maxlength="40"></label>
+                <fieldset class="segmented">
+                    <legend>Sens</legend>
+                    <label><input type="radio" name="orientation" value="horizontal"><span>Paysage</span></label>
+                    <label><input type="radio" name="orientation" value="vertical"><span>Portrait</span></label>
+                </fieldset>
+                <label class="switch">
+                    <input type="checkbox" id="setInverted">
+                    <span><strong>Retourner l'image</strong><small>Si le cadre est posé à l'envers (câble en haut).</small></span>
+                </label>
+                <label class="field"><span>Fuseau horaire</span><select id="setTimezone"></select></label>
+                <button type="button" class="btn primary" id="saveFrame">Enregistrer</button>
+            </section>
+
+            <section class="card" aria-labelledby="wifiTitle">
+                <div class="card-head">
+                    <h2 id="wifiTitle">Wi-Fi</h2>
+                    <span class="pill" id="wifiPill" hidden></span>
+                </div>
+                <p class="hint" id="wifiHint">Pour emmener le cadre ailleurs, ajoute ici le Wi-Fi de destination avant de partir : il s'y connectera tout seul en arrivant.</p>
+                <ul class="rows" id="wifiSaved"></ul>
+                <details id="wifiAdd">
+                    <summary>Ajouter un réseau</summary>
+                    <div class="form-grid">
+                        <label class="field wide"><span>Réseau</span>
+                            <span class="with-button">
+                                <input id="wifiSsid" list="wifiNetworks" autocomplete="off" maxlength="32" placeholder="Nom du réseau">
+                                <button type="button" class="btn small secondary" id="wifiScan">Rechercher</button>
+                            </span>
+                            <datalist id="wifiNetworks"></datalist>
+                        </label>
+                        <label class="field wide"><span>Mot de passe</span><input id="wifiPassword" type="password" autocomplete="new-password" maxlength="63"></label>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="wifiHidden"><span><strong>Réseau masqué</strong></span></label>
+                    <div class="actions wrap">
+                        <button type="button" class="btn secondary" id="wifiSave">Enregistrer pour plus tard</button>
+                        <button type="button" class="btn primary" id="wifiConnect">Enregistrer et se connecter</button>
+                    </div>
+                </details>
+            </section>
+
             <section class="card" aria-labelledby="imageTitle">
                 <div class="card-head">
                     <h2 id="imageTitle">Rendu de l'image</h2>
@@ -167,7 +291,7 @@
                 <div class="actions wrap">
                     <button type="button" class="btn secondary" id="resetSettings">Réinitialiser</button>
                     <button type="button" class="btn secondary" id="saveSettings">Enregistrer</button>
-                    <button type="button" class="btn primary" id="applySettings">Enregistrer et réafficher</button>
+                    <button type="button" class="btn primary" id="applySettings" data-display>Enregistrer et réafficher</button>
                 </div>
             </section>
 
@@ -207,9 +331,25 @@
                 <div class="meter" aria-hidden="true"><div class="meter-bar" id="storageBar"></div></div>
                 <p class="storage-free" id="storageFree">Chargement…</p>
                 <ul class="facts" id="systemFacts"></ul>
+                <div class="actions">
+                    <button type="button" class="btn secondary" id="rebootBtn">Redémarrer</button>
+                    <button type="button" class="btn danger" id="poweroffBtn">Éteindre</button>
+                </div>
             </section>
         </div>
     </main>
+
+    <!-- selection actions (Photos) -->
+    <div class="selection-bar" id="selectionBar" hidden>
+        <span id="selectionCount">0 sélectionnée</span>
+        <div class="selection-actions">
+            <button type="button" class="sel-btn" id="selMove">Déplacer</button>
+            <button type="button" class="sel-btn" id="selPlaylist">Playlist</button>
+            <button type="button" class="sel-btn" id="selShow" data-display hidden>Afficher</button>
+            <button type="button" class="sel-btn danger" id="selDelete">Supprimer</button>
+            <button type="button" class="sel-btn" id="selDone" aria-label="Terminer la sélection">✕</button>
+        </div>
+    </div>
 
     <nav class="tabbar" aria-label="Sections">
         <a href="#cadre" class="tab" data-tab="cadre">
@@ -224,13 +364,17 @@
             <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M4 6h16M4 12h10M4 18h7M17 15v6l4-3z"/></svg>
             <span>Playlists</span>
         </a>
+        <a href="#widgets" class="tab" data-tab="widgets">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 3v2M12 19v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M3 12h2M19 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"/></svg>
+            <span>Widgets</span>
+        </a>
         <a href="#reglages" class="tab" data-tab="reglages">
             <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M9 14v6"/></svg>
             <span>Réglages</span>
         </a>
     </nav>
 
-    <!-- Photo actions -->
+    <!-- Photo details -->
     <dialog class="sheet" id="photoSheet" aria-labelledby="sheetTitle">
         <form method="dialog" class="sheet-body">
             <h2 id="sheetTitle">Photo</h2>
@@ -238,7 +382,18 @@
                 <img class="preview-bg" id="sheetBg" alt="" aria-hidden="true">
                 <img id="sheetImg" alt="Photo sélectionnée">
             </div>
-            <p class="meta" id="sheetMeta"></p>
+            <ul class="facts" id="sheetFacts"></ul>
+            <fieldset class="segmented">
+                <legend>Cadrage</legend>
+                <label><input type="radio" name="sheetFit" value="cover"><span>Remplir</span></label>
+                <label><input type="radio" name="sheetFit" value="contain"><span>Photo entière</span></label>
+            </fieldset>
+            <fieldset class="segmented" id="sheetBgGroup">
+                <legend>Bords</legend>
+                <label><input type="radio" name="sheetBack" value="blur"><span>Flou</span></label>
+                <label><input type="radio" name="sheetBack" value="white"><span>Blanc</span></label>
+                <label><input type="radio" name="sheetBack" value="black"><span>Noir</span></label>
+            </fieldset>
             <fieldset class="segmented">
                 <legend>Garder</legend>
                 <label><input type="radio" name="sheetPin" value="none" checked><span>Non</span></label>
@@ -246,11 +401,114 @@
                 <label><input type="radio" name="sheetPin" value="tomorrow"><span>Demain</span></label>
                 <label><input type="radio" name="sheetPin" value="forever"><span>Toujours</span></label>
             </fieldset>
+            <button type="button" class="btn primary" id="sheetShow" data-display>Afficher sur le cadre</button>
             <div class="actions">
+                <button type="button" class="btn secondary" id="sheetMove">Déplacer</button>
                 <button type="button" class="btn danger" id="sheetDelete">Supprimer</button>
-                <button type="button" class="btn primary" id="sheetShow">Afficher sur le cadre</button>
             </div>
             <button type="submit" class="btn ghost" value="close">Fermer</button>
+        </form>
+    </dialog>
+
+    <!-- Move photos to a folder -->
+    <dialog class="sheet" id="moveSheet" aria-labelledby="moveTitle">
+        <form method="dialog" class="sheet-body">
+            <h2 id="moveTitle">Déplacer</h2>
+            <ul class="choice-list" id="moveChoices"></ul>
+            <label class="field"><span>Ou dans un nouveau dossier</span><input id="moveNew" maxlength="60" placeholder="Nom du dossier"></label>
+            <div class="actions">
+                <button type="submit" class="btn secondary" value="cancel">Annuler</button>
+                <button type="button" class="btn primary" id="moveConfirm">Déplacer</button>
+            </div>
+        </form>
+    </dialog>
+
+    <!-- Add photos / folder to a playlist -->
+    <dialog class="sheet" id="pickPlaylistSheet" aria-labelledby="pickTitle">
+        <form method="dialog" class="sheet-body">
+            <h2 id="pickTitle">Ajouter à une playlist</h2>
+            <button type="button" class="btn primary" id="pickNew">Nouvelle playlist</button>
+            <ul class="choice-list" id="pickChoices"></ul>
+            <button type="submit" class="btn ghost" value="close">Annuler</button>
+        </form>
+    </dialog>
+
+    <!-- Playlist editor -->
+    <dialog class="sheet tall" id="playlistSheet" aria-labelledby="plTitle">
+        <form method="dialog" class="sheet-body" id="playlistForm">
+            <h2 id="plTitle">Playlist</h2>
+            <label class="field"><span>Nom</span><input id="plName" maxlength="60" placeholder="Ex. Vacances, Matin, Noël"></label>
+
+            <div class="field"><span>Contenu</span>
+                <p class="meta" id="plPhotos"></p>
+                <ul class="check-list" id="plFolders"></ul>
+                <ul class="check-list" id="plWidgets"></ul>
+            </div>
+
+            <label class="field inline"><span>Changer d'image</span>
+                <select id="plFrequency"></select>
+            </label>
+
+            <fieldset class="segmented">
+                <legend>Ordre</legend>
+                <label><input type="radio" name="plOrder" value="shuffle" checked><span>Aléatoire</span></label>
+                <label><input type="radio" name="plOrder" value="oldest"><span>Ancien → récent</span></label>
+                <label><input type="radio" name="plOrder" value="newest"><span>Récent → ancien</span></label>
+            </fieldset>
+
+            <div class="field"><span>Période</span>
+                <div class="days" id="plDays"></div>
+                <label class="switch"><input type="checkbox" id="plAllDay" checked><span><strong>Toute la journée</strong></span></label>
+                <div class="time-range" id="plHours" hidden>
+                    <label>De <input type="time" id="plStart" value="07:00"></label>
+                    <label>à <input type="time" id="plEnd" value="22:00"></label>
+                </div>
+            </div>
+
+            <div class="field"><span>Durée</span>
+                <label class="switch"><input type="checkbox" id="plAlways" checked><span><strong>Toujours</strong></span></label>
+                <div class="time-range" id="plDates" hidden>
+                    <label>Du <input type="date" id="plFrom"></label>
+                    <label>au <input type="date" id="plTo"></label>
+                </div>
+            </div>
+
+            <label class="switch"><input type="checkbox" id="plEnabled" checked><span><strong>Active</strong><small>Décoche pour la mettre en pause sans la supprimer.</small></span></label>
+
+            <button type="button" class="btn primary" id="plSave">Enregistrer</button>
+            <div class="actions">
+                <button type="submit" class="btn secondary" value="cancel">Annuler</button>
+                <button type="button" class="btn danger" id="plDelete">Supprimer</button>
+            </div>
+        </form>
+    </dialog>
+
+    <!-- Show something on the frame, with the "keep" choice -->
+    <dialog class="sheet" id="displaySheet" aria-labelledby="displayTitle">
+        <form method="dialog" class="sheet-body">
+            <h2 id="displayTitle">Afficher</h2>
+            <p class="meta" id="displayText"></p>
+            <fieldset class="segmented" id="displayPins">
+                <legend>Garder</legend>
+                <label><input type="radio" name="displayPin" value="none" checked><span>Non</span></label>
+                <label><input type="radio" name="displayPin" value="1h"><span>1 h</span></label>
+                <label><input type="radio" name="displayPin" value="tomorrow"><span>Demain</span></label>
+                <label><input type="radio" name="displayPin" value="forever"><span>Toujours</span></label>
+            </fieldset>
+            <button type="button" class="btn primary" id="displayGo" data-display>Afficher sur le cadre</button>
+            <button type="submit" class="btn ghost" value="close">Annuler</button>
+        </form>
+    </dialog>
+
+    <!-- Text prompt -->
+    <dialog class="sheet" id="askSheet" aria-labelledby="askTitle">
+        <form method="dialog" class="sheet-body" id="askForm">
+            <h2 id="askTitle"></h2>
+            <label class="field"><span id="askLabel"></span><input id="askInput" maxlength="60"></label>
+            <div class="actions">
+                <button type="submit" class="btn secondary" value="cancel">Annuler</button>
+                <button type="submit" class="btn primary" value="ok" id="askOk">OK</button>
+            </div>
         </form>
     </dialog>
 

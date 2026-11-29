@@ -7,7 +7,7 @@ const SHELL = [
     "/app/",
     "/app/manifest.webmanifest",
     `/static/pwa/app.css?v=${VERSION}`,
-    `/static/pwa/app.js?v=${VERSION}`,
+    ...["core", "photos", "playlists", "widgets", "settings"].map((name) => `/static/pwa/${name}.js?v=${VERSION}`),
     "/static/pwa/icons/icon-192.png",
     "/static/pwa/icons/apple-touch-icon.png",
 ];

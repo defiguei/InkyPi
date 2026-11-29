@@ -1,120 +1,77 @@
 #!/usr/bin/env python3
+"""InkyPi photo frame: web app + scheduler driving the e-ink panel."""
 
-# set up logging
-import os, logging.config
-
-from pi_heif import register_heif_opener
-
-logging.config.fileConfig(os.path.join(os.path.dirname(__file__), 'config', 'logging.conf'))
-
-# suppress warning from inky library https://github.com/pimoroni/inky/issues/205
-import warnings
-warnings.filterwarnings("ignore", message=".*Busy Wait: Held high.*")
-
+import argparse
+import logging
+import logging.config
 import os
 import random
-import time
-import sys
-import json
-import logging
-import threading
-import argparse
-from utils.app_utils import generate_startup_image
-from flask import Flask, request, send_from_directory
-from werkzeug.serving import is_running_from_reloader
-from config import Config
-from display.display_manager import DisplayManager
-from refresh_task import RefreshTask
-from blueprints.main import main_bp
-from blueprints.settings import settings_bp
-from blueprints.plugin import plugin_bp
-from blueprints.playlist import playlist_bp
-from blueprints.apikeys import apikeys_bp
-from blueprints.pwa import pwa_bp
-from jinja2 import ChoiceLoader, FileSystemLoader
-from plugins.plugin_registry import load_plugins
-from waitress import serve
+import warnings
 
+logging.config.fileConfig(os.path.join(os.path.dirname(__file__), "config", "logging.conf"))
+# suppress warning from inky library https://github.com/pimoroni/inky/issues/205
+warnings.filterwarnings("ignore", message=".*Busy Wait: Held high.*")
+
+from flask import Flask                                  # noqa: E402
+from pi_heif import register_heif_opener                  # noqa: E402
+from waitress import serve                                # noqa: E402
+
+from blueprints.common import git_commit                  # noqa: E402
+from blueprints.library_api import library_bp             # noqa: E402
+from blueprints.playlists_api import playlists_bp         # noqa: E402
+from blueprints.pwa import pwa_bp                         # noqa: E402
+from blueprints.settings_api import settings_bp           # noqa: E402
+from blueprints.widgets_api import widgets_bp             # noqa: E402
+from config import Config                                 # noqa: E402
+from display.display_manager import DisplayManager        # noqa: E402
+from frame.core import Frame                              # noqa: E402
+from utils import welcome                                 # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-# Parse command line arguments
-parser = argparse.ArgumentParser(description='InkyPi Display Server')
-parser.add_argument('--dev', action='store_true', help='Run in development mode')
+parser = argparse.ArgumentParser(description="InkyPi Display Server")
+parser.add_argument("--dev", action="store_true", help="Run in development mode")
 args = parser.parse_args()
 
-# Set development mode settings
 if args.dev:
     Config.config_file = os.path.join(Config.BASE_DIR, "config", "device_dev.json")
-    DEV_MODE = True
     PORT = 8080
     logger.info("Starting InkyPi in DEVELOPMENT mode on port 8080")
 else:
-    DEV_MODE = False
     PORT = 80
     logger.info("Starting InkyPi in PRODUCTION mode on port 80")
-logging.getLogger('waitress.queue').setLevel(logging.ERROR)
-app = Flask(__name__)
-template_dirs = [
-   os.path.join(os.path.dirname(__file__), "templates"),    # Default template folder
-   os.path.join(os.path.dirname(__file__), "plugins"),      # Plugin templates
-]
-app.jinja_loader = ChoiceLoader([FileSystemLoader(directory) for directory in template_dirs])
+logging.getLogger("waitress.queue").setLevel(logging.ERROR)
+
+register_heif_opener()   # HEIC photos from iPhones
 
 device_config = Config()
 display_manager = DisplayManager(device_config)
-refresh_task = RefreshTask(device_config, display_manager)
+frame = Frame(device_config, display_manager)
 
-load_plugins(device_config.get_plugins())
+app = Flask(__name__)
+app.config["DEVICE_CONFIG"] = device_config
+app.config["DISPLAY_MANAGER"] = display_manager
+app.config["FRAME"] = frame
+app.config["MAX_CONTENT_LENGTH"] = 40 * 1024 * 1024   # one photo per request
+for blueprint in (pwa_bp, library_bp, playlists_bp, widgets_bp, settings_bp):
+    app.register_blueprint(blueprint)
 
-# Store dependencies
-app.config['DEVICE_CONFIG'] = device_config
-app.config['DISPLAY_MANAGER'] = display_manager
-app.config['REFRESH_TASK'] = refresh_task
 
-# Set additional parameters
-app.config['MAX_FORM_PARTS'] = 10_000
+if __name__ == "__main__":
+    frame.start()
 
-# Register Blueprints
-app.register_blueprint(main_bp)
-app.register_blueprint(settings_bp)
-app.register_blueprint(plugin_bp)
-app.register_blueprint(playlist_bp)
-app.register_blueprint(apikeys_bp)
-app.register_blueprint(pwa_bp)
-
-# Register opener for HEIF/HEIC images
-register_heif_opener()
-
-if __name__ == '__main__':
-
-    # start the background refresh task
-    refresh_task.start()
-
-    # display the welcome screen (QR codes for the app and Tailscale) on first boot (InkyPi fork)
+    # first boot (set by the installer): welcome screen with the QR codes for the app and Tailscale
     if device_config.get_config("startup") is True:
         logger.info("Startup flag is set, displaying the welcome screen")
         device_config.update_value("startup", False, write=True)
-        from blueprints.pwa import _git_commit
-        from utils import welcome
-        welcome.show_in_background(device_config, display_manager, refresh_task.condition, _git_commit())
+        welcome.show_in_background(
+            device_config,
+            lambda image: frame.show_image(image, {"kind": "screen", "id": "welcome", "label": "Écran d'accueil"}),
+            git_commit())
 
     try:
-        # Run the Flask app
-        app.secret_key = str(random.randint(100000,999999))
-
-        # Get local IP address for display (only in dev mode when running on non-Pi)
-        if DEV_MODE:
-            import socket
-            try:
-                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                s.connect(("8.8.8.8", 80))
-                local_ip = s.getsockname()[0]
-                s.close()
-                logger.info(f"Serving on http://{local_ip}:{PORT}")
-            except:
-                pass  # Ignore if we can't get the IP
-
-        serve(app, host="0.0.0.0", port=PORT, threads=1)
+        app.secret_key = str(random.randint(100000, 999999))
+        # several threads: a photo upload must not block the status polls
+        serve(app, host="0.0.0.0", port=PORT, threads=4)
     finally:
-        refresh_task.stop()
+        frame.stop()

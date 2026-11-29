@@ -177,3 +177,10 @@ mock_display_output/
 /src/config/device.json
 /src/static/images/current_image.png
 /src/display/waveshare_epd/epd*.py
+/src/config/library.json
+/src/config/frame.json
+/src/config/pwa.json
+/src/config/*.tmp
+/src/static/images/widgets/
+/src/static/pwa/testimg/
+/mock_display_output/

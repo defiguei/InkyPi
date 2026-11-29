@@ -1,23 +1,7 @@
-import requests
-from PIL import Image, ImageEnhance, ImageOps, ImageFilter
-from io import BytesIO
-import os
-import logging
-import hashlib
-import tempfile
-import subprocess
-import shutil
+"""Image transforms applied before sending to the panel."""
 
-logger = logging.getLogger(__name__)
+from PIL import Image, ImageEnhance
 
-def get_image(image_url):
-    response = requests.get(image_url, timeout=30)
-    img = None
-    if 200 <= response.status_code < 300 or response.status_code == 304:
-        img = Image.open(BytesIO(response.content))
-    else:
-        logger.error(f"Received non-200 response from {image_url}: status_code: {response.status_code}")
-    return img
 
 def change_orientation(image, orientation, inverted=False):
     if orientation == 'horizontal':
@@ -29,6 +13,7 @@ def change_orientation(image, orientation, inverted=False):
         angle = (angle + 180) % 360
 
     return image.rotate(angle, expand=1)
+
 
 def resize_image(image, desired_size, image_settings=[]):
     img_width, img_height = image.size
@@ -61,6 +46,7 @@ def resize_image(image, desired_size, image_settings=[]):
     # Step 3: Resize to the exact desired dimensions (if necessary)
     return image.resize((desired_width, desired_height), Image.LANCZOS)
 
+
 def apply_image_enhancement(img, image_settings={}):
     # Convert image to RGB mode if necessary for enhancement operations
     # ImageEnhance requires RGB mode for operations like blend
@@ -80,102 +66,3 @@ def apply_image_enhancement(img, image_settings={}):
             img = enhancer(img).enhance(factor)
 
     return img
-
-def compute_image_hash(image):
-    """Compute SHA-256 hash of an image."""
-    image = image.convert("RGB")
-    img_bytes = image.tobytes()
-    return hashlib.sha256(img_bytes).hexdigest()
-
-def take_screenshot_html(html_str, dimensions, timeout_ms=None):
-    image = None
-    try:
-        # Create a temporary HTML file
-        with tempfile.NamedTemporaryFile(suffix=".html", delete=False) as html_file:
-            html_file.write(html_str.encode("utf-8"))
-            html_file_path = html_file.name
-
-        image = take_screenshot(html_file_path, dimensions, timeout_ms)
-
-        # Remove html file
-        os.remove(html_file_path)
-
-    except Exception as e:
-        logger.error(f"Failed to take screenshot: {str(e)}")
-
-    return image
-
-def _find_chromium_binary():
-    """Find the first available Chromium-based binary in system PATH."""
-    candidates = ["chromium-headless-shell", "chromium", "chrome"]
-    for candidate in candidates:
-        path = shutil.which(candidate)
-        if path:
-            logger.debug(f"Found browser binary: {candidate} at {path}")
-            return candidate
-    return None
-
-
-def take_screenshot(target, dimensions, timeout_ms=None):
-    image = None
-    try:
-        # Find available browser binary
-        browser = _find_chromium_binary()
-        if not browser:
-            logger.error("No Chromium-based browser found. Install chromium, chromium-headless-shell, or chrome.")
-            return None
-
-        # Create a temporary output file for the screenshot
-        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as img_file:
-            img_file_path = img_file.name
-
-        command = [
-            browser,
-            target,
-            "--headless",
-            f"--screenshot={img_file_path}",
-            f"--window-size={dimensions[0]},{dimensions[1]}",
-            "--disable-dev-shm-usage",
-            "--disable-gpu",
-            "--use-gl=swiftshader",
-            "--hide-scrollbars",
-            "--in-process-gpu",
-            "--js-flags=--jitless",
-            "--disable-zero-copy",
-            "--disable-gpu-memory-buffer-compositor-resources",
-            "--disable-extensions",
-            "--disable-plugins",
-            "--mute-audio",
-            "--renderer-process-limit=1",
-            "--no-zygote",
-            "--no-sandbox"
-        ]
-        if timeout_ms:
-            command.append(f"--timeout={timeout_ms}")
-        result = subprocess.run(command, capture_output=True, check=False)
-
-        # Check if the process failed or the output file is missing
-        if result.returncode != 0 or not os.path.exists(img_file_path):
-            logger.error(f"Failed to take screenshot (return code: {result.returncode})")
-            return None
-
-        # Load the image using PIL
-        with Image.open(img_file_path) as img:
-            image = img.copy()
-
-        # Remove image files
-        os.remove(img_file_path)
-
-    except Exception as e:
-        logger.error(f"Failed to take screenshot: {str(e)}")
-
-    return image
-
-def pad_image_blur(img: Image, dimensions: tuple[int, int]) -> Image:
-    bkg = ImageOps.fit(img, dimensions)
-    bkg = bkg.filter(ImageFilter.BoxBlur(8))
-    img = ImageOps.contain(img, dimensions)
-
-    img_size = img.size
-    bkg.paste(img, ((dimensions[0] - img_size[0]) // 2, (dimensions[1] - img_size[1]) // 2))
-    return bkg

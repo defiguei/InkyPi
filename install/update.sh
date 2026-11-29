@@ -60,11 +60,6 @@ update_app_service() {
   fi
 }
 
-update_cli() {
-  cp -r "$SCRIPT_DIR/cli" "$INSTALL_PATH/"
-  sudo chmod +x "$INSTALL_PATH/cli/"*
-}
-
 # Get OS release number, e.g. 11=Bullseye, 12=Bookworm, 13=Trixe
 get_os_version() {
   echo "$(lsb_release -sr)"
@@ -121,10 +116,9 @@ echo "Updating executable in ${BINPATH}/$APPNAME"
 cp $SCRIPT_DIR/inkypi $BINPATH/
 sudo chmod +x $BINPATH/$APPNAME
 
-echo "Update JS and CSS files"
-bash $SCRIPT_DIR/update_vendors.sh > /dev/null
+# plugin tooling of the original project, no longer used
+rm -rf "$INSTALL_PATH/cli"
 
 update_app_service
-update_cli
 
 echo_success "Update completed."

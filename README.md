@@ -1,30 +1,34 @@
 # InkyPi — cadre photo e-ink
 
 Un cadre à encre électronique piloté par un Raspberry Pi : tes photos, la météo,
-ton calendrier, une horloge… sans écran lumineux ni notifications. On l'utilise
+ton agenda, une horloge… sans écran lumineux ni notifications. On l'utilise
 depuis une **app installable sur le téléphone**, à la maison comme à distance.
 
-Ce dépôt est un fork de [fatihak/InkyPi](https://github.com/fatihak/InkyPi)
-(l'ancien README est dans [docs/README-upstream.md](docs/README-upstream.md)). Il ajoute :
-
-- **Installation en une commande**, avec questions guidées et QR codes sur l'écran ;
-- **App mobile** (onglets Cadre, Photos, Playlists, Réglages) : envoyer une photo,
-  la garder affichée, rejouer une photo, lancer un élément de playlist ;
+- **Photothèque** : import de dizaines de photos d'un coup, rangement en
+  dossiers, tri par date de prise, lieu (calculé hors ligne) ou nom,
+  sélection multiple ;
+- **Playlists** simples : des photos, des dossiers et des widgets, avec une
+  fréquence, des jours et des heures, et des dates de début et de fin ;
+- **Widgets** dessinés pour l'e-ink : Tableau du jour, Météo, Calendrier,
+  Horloge, Souvenirs (« il y a 3 ans · Lausanne ») ;
 - **Couleurs fidèles** : les images sont calculées avec les vraies teintes de
-  l'écran, réglage du contraste, de la saturation, etc. avec un aperçu du rendu ;
-- **Affichage deux fois plus rapide** (plus de « nettoyage » avant chaque image) ;
-- **Accès à distance en HTTPS** avec Tailscale, configuré par QR code ;
-- **Mises à jour automatiques** depuis GitHub, avec retour en arrière si ça casse ;
-- Espace libre sur la carte SD et mire de test des couleurs dans l'app.
+  l'écran, avec un aperçu du rendu ;
+- **Réglages depuis l'app** : Wi-Fi, sens du cadre, fuseau horaire, accès à
+  distance en HTTPS (Tailscale), place sur la carte SD ;
+- **Installation en une commande** et **mises à jour automatiques** depuis
+  GitHub, avec retour en arrière si ça casse.
 
 <img src="docs/images/ecran_accueil.png" alt="Écran d'accueil du cadre avec ses QR codes" width="560">
+
+Ce projet est né d'un fork de [fatihak/InkyPi](https://github.com/fatihak/InkyPi) ;
+il n'en garde que les pilotes d'écran.
 
 ## Matériel
 
 | | Recommandé | Remarques |
 |---|---|---|
-| Raspberry Pi | **Pi Zero 2 W** minimum, Pi 3, 4 ou 5 | Le Pi Zero W de 1re génération n'est **pas** pris en charge (pas de Chromium) |
-| Carte microSD | 16 Go ou plus | |
+| Raspberry Pi | **Pi Zero 2 W** minimum, Pi 3, 4 ou 5 | Le Pi Zero W de 1re génération n'est **pas** pris en charge |
+| Carte microSD | 16 Go ou plus | ≈ 300 Ko par photo : 16 Go suffisent pour des dizaines de milliers de photos |
 | Écran | Waveshare 7.3" (E) Spectra 6, ou un autre écran [Waveshare](https://www.waveshare.com/product/raspberry-pi/displays/e-paper.htm) / [Pimoroni Inky](https://shop.pimoroni.com/) | Avec un connecteur GPIO 40 broches soudé |
 | Alimentation | Officielle Raspberry Pi | |
 
@@ -64,7 +68,7 @@ Le script demande :
 - le nom du cadre, son orientation et le fuseau horaire ;
 - si tu veux l'**accès à distance** (Tailscale, gratuit).
 
-Ensuite tout est automatique (15 à 60 minutes selon le Pi), puis il redémarre.
+Ensuite tout est automatique (10 à 40 minutes selon le Pi), puis il redémarre.
 
 ### 3. Scanner les QR codes
 
@@ -91,13 +95,21 @@ L'écran d'accueil peut être réaffiché à tout moment : onglet **Réglages �
 
 | Onglet | Ce qu'on y fait |
 |---|---|
-| **Cadre** | Voir l'image affichée, envoyer une photo (cadrage, bords, « garder affichée 1 h / jusqu'à demain / toujours ») |
-| **Photos** | Les 20 dernières photos envoyées : réafficher ou supprimer |
-| **Playlists** | Afficher tout de suite un élément (météo, calendrier…), passer au suivant |
-| **Réglages** | Rendu de l'image avec aperçu, nettoyage de l'écran, accès au cadre, mire de test, carte SD |
+| **Cadre** | Voir l'image affichée et la playlist en cours, passer à l'image suivante, envoyer une photo tout de suite (cadrage, bords, « garder 1 h / jusqu'à demain / toujours ») |
+| **Photos** | Importer plusieurs photos d'un coup, les ranger en dossiers, trier par date, lieu ou nom, chercher. **Sélectionner** (ou appui long) pour déplacer, supprimer ou faire une playlist |
+| **Playlists** | Créer une playlist à partir de dossiers, de photos choisies et de widgets ; régler la fréquence, les jours et heures, les dates ; la lancer à la main |
+| **Widgets** | Choisir le lieu de la météo et les calendriers (liens iCal), régler chaque widget, voir l'aperçu, l'afficher |
+| **Réglages** | Nom, sens et fuseau du cadre, Wi-Fi, rendu de l'image, accès à distance, carte SD, redémarrer |
 
-Les plugins (météo, calendrier, horloge, journaux…) et les playlists se
-configurent dans l'**interface complète** (lien en haut de l'app).
+Quand plusieurs playlists sont actives en même temps, celle qui a des dates
+gagne, puis celle qui a des horaires, puis la plus récente. En dehors de toute
+playlist, l'image reste affichée.
+
+**Emmener le cadre ailleurs** : Réglages → Wi-Fi → « Ajouter un réseau » →
+« Enregistrer pour plus tard » avant de partir. Le cadre s'y connectera tout seul.
+
+**Calendrier Google** : sur ordinateur, Google Agenda → Paramètres → ton agenda →
+« Adresse secrète au format iCal », à coller dans Widgets → Calendriers.
 
 ## Mises à jour
 
@@ -112,11 +124,11 @@ La version installée est indiquée en bas de l'onglet Cadre.
 | Couleurs fausses (vert affiché jaune, bleu affiché rouge…) | Réglages → **Mire de test**. Si une barre n'a pas la couleur écrite dessous, le driver ne correspond pas à l'écran (souvent *(E)* installé en *(F)* ou l'inverse) : relance l'installation et choisis le bon modèle. |
 | Photos ternes ou sombres | Réglages → monte **Couleurs fidèles**, le **Contraste** ou la **Saturation**, regarde l'aperçu puis « Enregistrer et réafficher ». |
 | Traces de l'image précédente | Réglages → active **Nettoyer l'écran avant chaque image** (affichage deux fois plus lent). |
+| L'import de photos s'arrête | Garde l'app ouverte pendant l'import ; les photos en erreur peuvent être renvoyées (« Réessayer »), celles déjà reçues ne sont pas doublées. |
+| Une photo n'a pas de lieu | Le téléphone n'a pas enregistré la position (ou l'a retirée au partage). Sur iPhone, choisis « Options → Inclure la position » si proposé. |
 | `inkypi.local` ne répond pas | Utilise l'adresse IP affichée sur l'écran d'accueil (certains Android ne gèrent pas les noms `.local`). |
 | Le QR code Tailscale a expiré | Réglages → **Écran d'accueil sur le cadre**, ou bouton **Connecter Tailscale**. |
 | Autre chose | Journaux : `journalctl -u inkypi -n 100` et `journalctl -u inkypi-autoupdate -n 50` |
-
-Voir aussi le [guide de dépannage d'origine](docs/troubleshooting.md) (en anglais).
 
 ## Développement
 
@@ -126,12 +138,19 @@ python src/inkypi.py --dev          # http://localhost:8080/app/ (écran simulé
 PYTHONPATH=src pytest               # tests
 ```
 
-- Code propre au fork : `src/blueprints/pwa*.py`, `src/templates/pwa.html`,
-  `src/static/pwa/`, `src/display/eink_palette.py`, `src/utils/{remote_access,setup_screen,welcome}.py`,
-  `install/bootstrap.sh`, `install/autoupdate/`.
-- Déployer = pousser sur `main` : le cadre se met à jour tout seul en 15 minutes au plus.
+| Dossier | Contenu |
+|---|---|
+| `src/frame/` | Photothèque, lieux hors ligne, playlists, planificateur, Wi-Fi |
+| `src/widgets/` | Widgets dessinés avec Pillow (couleurs pures de l'écran, sans Chromium) |
+| `src/blueprints/` | API de l'app (`/api/v1/...`) |
+| `src/static/pwa/`, `src/templates/pwa.html` | L'app (JavaScript sans compilation) |
+| `src/display/` | Pilotes d'écran et rendu des couleurs |
+| `src/data/` | Villes du monde (GeoNames) |
+| `install/` | Installation, mises à jour automatiques |
+
+Déployer = pousser sur `main` : le cadre se met à jour tout seul en 15 minutes au plus.
 
 ## Licence
 
-GPL 3.0, comme le projet d'origine : voir [LICENSE](LICENSE). Polices et icônes :
+GPL 3.0, comme le projet d'origine : voir [LICENSE](LICENSE). Police et données :
 voir [docs/attribution.md](docs/attribution.md).

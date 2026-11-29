@@ -356,11 +356,6 @@ install_src() {
   show_loader "\tCreating symlink from $SRC_PATH to $INSTALL_PATH/src"
 }
 
-install_cli() {
-  cp -r "$SCRIPT_DIR/cli" "$INSTALL_PATH/"
-  sudo chmod +x "$INSTALL_PATH/cli/"*
-}
-
 # Get Raspberry Pi hostname
 get_hostname() {
   echo "$(hostname)"
@@ -422,7 +417,6 @@ else
 fi
 setup_earlyoom_service
 install_src
-install_cli
 create_venv
 install_executable
 install_config
@@ -431,8 +425,5 @@ if [[ -n "$WS_TYPE" ]]; then
   update_config
 fi
 install_app_service
-
-echo "Update JS and CSS files"
-bash $SCRIPT_DIR/update_vendors.sh > /dev/null
 
 ask_for_reboot

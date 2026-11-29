@@ -41,21 +41,20 @@ def build(device_config, version=None, start_login=False, wait_network=False):
     return image, remote
 
 
-def show(device_config, display_manager, lock, version=None, start_login=True, wait_network=False):
-    """Draw the welcome screen; if Tailscale awaits a login, redraw it once connected."""
+def show(device_config, display, version=None, start_login=True, wait_network=False):
+    """Draw the welcome screen with display(image); if Tailscale awaits a login, redraw it once connected."""
     image, remote = build(device_config, version, start_login, wait_network)
-    with lock:
-        display_manager.display_image(image)
+    display(image)
     if remote and remote["state"] == "needs_login":
-        remote_access.watch_login(lambda: show(device_config, display_manager, lock, version, start_login=False))
+        remote_access.watch_login(lambda: show(device_config, display, version, start_login=False))
     return remote
 
 
-def show_in_background(device_config, display_manager, lock, version=None):
+def show_in_background(device_config, display, version=None):
     """At boot: don't hold up the web server while waiting for Wi-Fi, Tailscale and the panel."""
     def run():
         try:
-            show(device_config, display_manager, lock, version, start_login=True, wait_network=True)
+            show(device_config, display, version, start_login=True, wait_network=True)
         except Exception:
             logger.exception("Welcome screen failed")
 
